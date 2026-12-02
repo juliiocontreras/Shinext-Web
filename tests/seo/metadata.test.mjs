@@ -17,6 +17,20 @@ const publicPages = [
 
 const articles = publicPages.filter(([, path]) => path.startsWith("/blog/") && path !== "/blog/");
 
+// El sitemap también lista /proveedores/ y /solicitar/: son páginas
+// públicas, pero (a diferencia de las de publicPages) aún no llevan
+// canonical/og absolutos, así que no entran en los checks de metadata.
+const sitemapPaths = [
+  "/",
+  "/proveedores/",
+  "/solicitar/",
+  "/trabaja/",
+  "/blog/",
+  "/blog/limpieza-profunda-vs-mantenimiento/",
+  "/blog/checklist-limpieza-airbnb-saltillo/",
+  "/blog/limpieza-de-oficinas-en-saltillo/",
+];
+
 for (const [rel, path] of publicPages) {
   test(`${rel} uses absolute production canonical and social metadata`, async () => {
     const html = await readFile(new URL(rel, import.meta.url), "utf8");
@@ -53,14 +67,14 @@ test("public pages never advertise a placeholder origin", async () => {
 });
 
 test("production sitemap lists exactly the public pages on the production domain", async () => {
-  const sitemap = await readFile(new URL("../../sitemap.xml", import.meta.url), "utf8");
+  const sitemap = await readFile(new URL("../../public/sitemap.xml", import.meta.url), "utf8");
   assert.doesNotMatch(sitemap, /example\.com|localhost|shinext-local|web\.app/);
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
-  assert.deepEqual(locs, publicPages.map(([, path]) => `${PRODUCTION_ORIGIN}${path}`));
+  assert.deepEqual(locs, sitemapPaths.map((path) => `${PRODUCTION_ORIGIN}${path}`));
 });
 
 test("robots.txt advertises the sitemap and keeps private areas out of the index", async () => {
-  const robots = await readFile(new URL("../../robots.txt", import.meta.url), "utf8");
+  const robots = await readFile(new URL("../../public/robots.txt", import.meta.url), "utf8");
   assert.match(robots, /Sitemap: https:\/\/shinext\.site\/sitemap\.xml/);
   assert.match(robots, /Disallow: \/crm\//);
   assert.match(robots, /Disallow: \/portal\//);

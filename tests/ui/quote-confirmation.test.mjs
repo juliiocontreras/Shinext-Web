@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const html=await readFile(new URL("../../solicitar/index.html",import.meta.url),"utf8");
-const js=await readFile(new URL("../../assets/js/service-request.js",import.meta.url),"utf8");
+const js=await readFile(new URL("../../src/service-request.ts",import.meta.url),"utf8");
 const dispatcher=await readFile(new URL("../../cloudflare/shinext-dispatch.js",import.meta.url),"utf8");
-const operations=await readFile(new URL("../../crm/modules/operations.js",import.meta.url),"utf8");
+const operations=await readFile(new URL("../../src/crm/modules/operations.ts",import.meta.url),"utf8");
 
 test("customer sees and accepts quote before request submission",()=>{
   assert.match(html,/id="quote-preview"/);

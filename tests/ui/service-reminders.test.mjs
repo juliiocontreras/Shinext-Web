@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const trackingHtml=await readFile(new URL("../../seguimiento/index.html",import.meta.url),"utf8");
-const trackingJs=await readFile(new URL("../../assets/js/request-tracking.js",import.meta.url),"utf8");
+const trackingJs=await readFile(new URL("../../src/request-tracking.ts",import.meta.url),"utf8");
 const dispatch=await readFile(new URL("../../cloudflare/shinext-dispatch.js",import.meta.url),"utf8");
 const reminders=await readFile(new URL("../../cloudflare/shinext-reminders.js",import.meta.url),"utf8");
-const operations=await readFile(new URL("../../crm/modules/operations.js",import.meta.url),"utf8");
+const operations=await readFile(new URL("../../src/crm/modules/operations.ts",import.meta.url),"utf8");
 
 test("assigned customer can confirm upcoming service from tracking",()=>{
   assert.match(trackingHtml,/service-confirmation-card/);

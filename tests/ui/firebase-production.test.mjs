@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const client = await readFile(new URL("../../assets/js/firebase-client.js", import.meta.url), "utf8");
-const serviceWorker = await readFile(new URL("../../sw.js", import.meta.url), "utf8");
-const appJs = await readFile(new URL("../../app.js", import.meta.url), "utf8");
-const contentLoader = await readFile(new URL("../../assets/js/content-loader.js", import.meta.url), "utf8");
+const client = await readFile(new URL("../../src/lib/firebase-client.ts", import.meta.url), "utf8");
+const serviceWorker = await readFile(new URL("../../public/sw.js", import.meta.url), "utf8");
+const appJs = await readFile(new URL("../../src/app.ts", import.meta.url), "utf8");
+const contentLoader = await readFile(new URL("../../src/content-loader.ts", import.meta.url), "utf8");
 
 test("production Firebase config comes from Hosting reserved init JSON", () => {
   assert.match(client, /fetch\("\/__\/firebase\/init\.json"/);

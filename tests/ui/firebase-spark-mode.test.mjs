@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const client = await readFile(new URL("../../assets/js/firebase-client.js", import.meta.url), "utf8");
-const application = await readFile(new URL("../../assets/js/worker-application.js", import.meta.url), "utf8");
-const portal = await readFile(new URL("../../portal/portal.js", import.meta.url), "utf8");
-const content = await readFile(new URL("../../crm/modules/content.js", import.meta.url), "utf8");
+const client = await readFile(new URL("../../src/lib/firebase-client.ts", import.meta.url), "utf8");
+const application = await readFile(new URL("../../src/worker-application.ts", import.meta.url), "utf8");
+const portal = await readFile(new URL("../../src/portal/portal.ts", import.meta.url), "utf8");
+const content = await readFile(new URL("../../src/crm/modules/content.ts", import.meta.url), "utf8");
 
 test("production defaults billing-backed Firebase capabilities off while emulators keep them on", () => {
   assert.match(client, /SHINEXT_FIREBASE_CAPABILITIES/);

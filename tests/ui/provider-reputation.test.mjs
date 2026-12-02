@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const trackingHtml=await readFile(new URL("../../seguimiento/index.html",import.meta.url),"utf8");
-const trackingJs=await readFile(new URL("../../assets/js/request-tracking.js",import.meta.url),"utf8");
+const trackingJs=await readFile(new URL("../../src/request-tracking.ts",import.meta.url),"utf8");
 const dispatch=await readFile(new URL("../../cloudflare/shinext-dispatch.js",import.meta.url),"utf8");
 const provider=await readFile(new URL("../../cloudflare/shinext-provider.js",import.meta.url),"utf8");
-const portal=await readFile(new URL("../../portal/portal.js",import.meta.url),"utf8");
+const portal=await readFile(new URL("../../src/portal/portal.ts",import.meta.url),"utf8");
 
 test("tracking reveals assigned provider trust summary without exposing private data",()=>{
   assert.match(trackingHtml,/tracking-provider/);
@@ -36,7 +36,7 @@ test("provider portal receives aggregate reputation",()=>{
 
 test("operations sees assigned provider reputation for quality control",async()=>{
   const admin=await readFile(new URL("../../cloudflare/shinext-admin.js",import.meta.url),"utf8");
-  const operations=await readFile(new URL("../../crm/modules/operations.js",import.meta.url),"utf8");
+  const operations=await readFile(new URL("../../src/crm/modules/operations.ts",import.meta.url),"utf8");
   assert.match(admin,/provider_rating/);
   assert.match(admin,/completed_services/);
   assert.match(operations,/provider_rating/);

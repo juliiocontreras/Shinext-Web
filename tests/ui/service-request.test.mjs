@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const html=await readFile(new URL("../../solicitar/index.html",import.meta.url),"utf8");
-const js=await readFile(new URL("../../assets/js/service-request.js",import.meta.url),"utf8");
+const js=await readFile(new URL("../../src/service-request.ts",import.meta.url),"utf8");
 const rules=await readFile(new URL("../../firestore.rules",import.meta.url),"utf8");
-const manifest=await readFile(new URL("../../manifest.webmanifest",import.meta.url),"utf8");
+const manifest=await readFile(new URL("../../public/manifest.webmanifest",import.meta.url),"utf8");
 
 test("public request flow is mobile-first and captures matching fields",()=>{
   for(const field of ["serviceType","cleaningLevel","zone","requestedDate","timeWindow","spaceSize","frequency","suppliesSource","clientName","clientPhone"]){

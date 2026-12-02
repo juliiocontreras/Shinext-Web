@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const applicationHtml=await readFile(new URL("../../trabaja/index.html",import.meta.url),"utf8");
-const applicationJs=await readFile(new URL("../../assets/js/worker-application.js",import.meta.url),"utf8");
+const applicationJs=await readFile(new URL("../../src/worker-application.ts",import.meta.url),"utf8");
 const portalHtml=await readFile(new URL("../../portal/index.html",import.meta.url),"utf8");
-const portalJs=await readFile(new URL("../../portal/portal.js",import.meta.url),"utf8");
-const purchasing=await readFile(new URL("../../crm/modules/purchasing.js",import.meta.url),"utf8");
+const portalJs=await readFile(new URL("../../src/portal/portal.ts",import.meta.url),"utf8");
+const purchasing=await readFile(new URL("../../src/crm/modules/purchasing.ts",import.meta.url),"utf8");
 
 test("worker onboarding exposes both operating modes",()=>{
   assert.match(applicationHtml,/value="independent"/);

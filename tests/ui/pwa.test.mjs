@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const manifest = JSON.parse(
-  await readFile(new URL("../../manifest.webmanifest", import.meta.url), "utf8"),
+  await readFile(new URL("../../public/manifest.webmanifest", import.meta.url), "utf8"),
 );
 const indexHtml = await readFile(new URL("../../index.html", import.meta.url), "utf8");
 
-const iconPath = (src) => new URL(`../../${src.replace(/^\//, "")}`, import.meta.url);
+const iconPath = (src) => new URL(`../../public/${src.replace(/^\//, "")}`, import.meta.url);
 
 test("manifest declares installable PNG icons for Android", async () => {
   const declared = manifest.icons.map((icon) => `${icon.sizes}:${icon.purpose}`);

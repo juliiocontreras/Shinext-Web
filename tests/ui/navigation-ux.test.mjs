@@ -4,11 +4,11 @@ import { readFile } from "node:fs/promises";
 
 const home=await readFile(new URL("../../index.html",import.meta.url),"utf8");
 const requestHtml=await readFile(new URL("../../solicitar/index.html",import.meta.url),"utf8");
-const requestJs=await readFile(new URL("../../assets/js/service-request.js",import.meta.url),"utf8");
+const requestJs=await readFile(new URL("../../src/service-request.ts",import.meta.url),"utf8");
 const workerHtml=await readFile(new URL("../../trabaja/index.html",import.meta.url),"utf8");
-const workerJs=await readFile(new URL("../../assets/js/worker-application.js",import.meta.url),"utf8");
+const workerJs=await readFile(new URL("../../src/worker-application.ts",import.meta.url),"utf8");
 const portalHtml=await readFile(new URL("../../portal/index.html",import.meta.url),"utf8");
-const portalJs=await readFile(new URL("../../portal/portal.js",import.meta.url),"utf8");
+const portalJs=await readFile(new URL("../../src/portal/portal.ts",import.meta.url),"utf8");
 
 test("primary conversion links go directly to native flows",()=>{
   assert.doesNotMatch(home,/href="#solicitar"/);

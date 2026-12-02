@@ -8,7 +8,7 @@ const PNG_SIGNATURE = "89504e470d0a1a0a";
 const WEBP_CHUNKS = /^(VP8 |VP8L|VP8X|ALPH|ANIM|ANMF|ICCP|EXIF|XMP )$/;
 
 test("brand logo is a well-formed WebP container", async () => {
-  const data = await read("brand/shinext-logo.webp");
+  const data = await read("public/brand/shinext-logo.webp");
   assert.equal(data.subarray(0, 4).toString("ascii"), "RIFF");
   assert.equal(data.subarray(8, 12).toString("ascii"), "WEBP");
   assert.equal(
@@ -30,11 +30,11 @@ test("brand logo is a well-formed WebP container", async () => {
 
 test("PWA icon set and social image are real PNG files with the declared size", async () => {
   const expected = {
-    "brand/shinext-icon-192.png": [192, 192],
-    "brand/shinext-icon-512.png": [512, 512],
-    "brand/shinext-icon-maskable-512.png": [512, 512],
-    "brand/apple-touch-icon-180.png": [180, 180],
-    "brand/shinext-og.png": [1200, 630],
+    "public/brand/shinext-icon-192.png": [192, 192],
+    "public/brand/shinext-icon-512.png": [512, 512],
+    "public/brand/shinext-icon-maskable-512.png": [512, 512],
+    "public/brand/apple-touch-icon-180.png": [180, 180],
+    "public/brand/shinext-og.png": [1200, 630],
   };
   for (const [rel, [width, height]] of Object.entries(expected)) {
     const data = await read(rel);

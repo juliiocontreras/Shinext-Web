@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const portalHtml = await readFile(new URL("../../portal/index.html", import.meta.url), "utf8");
 const loginHtml = await readFile(new URL("../../portal/login.html", import.meta.url), "utf8");
-const portalJs = await readFile(new URL("../../portal/portal.js", import.meta.url), "utf8");
+const portalJs = await readFile(new URL("../../src/portal/portal.ts", import.meta.url), "utf8");
 
 test("worker portal exposes the five approved primary sections", () => {
   for (const view of ["home", "services", "calendar", "earnings", "supplies"]) {
@@ -30,8 +30,8 @@ test("login uses email and password authentication", () => {
 });
 
 test("portal connects worker offers to callable accept/reject flow", () => {
-  assert.match(portalJs, /sparkSafeCallable\("respondToOffer"\)/);
-  assert.match(portalJs, /const invoke = httpsCallable\(functions, name\)/);
+  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "respondToOffer"\)/);
+  assert.match(portalJs, /const invoke = httpsCallable<.+>\(functions, name\)/);
   assert.match(portalJs, /where\("workerUid", "==", user\.uid\)/);
   assert.match(portalJs, /data-offer-action="accept"/);
   assert.match(portalJs, /data-offer-action="reject"/);
@@ -49,8 +49,8 @@ test("portal never renders client price or Shinext margin in offer cards", () =>
 
 
 test("confirmed services expose note and incident actions", () => {
-  assert.match(portalJs, /sparkSafeCallable\("addServiceNote"\)/);
-  assert.match(portalJs, /sparkSafeCallable\("reportIncident"\)/);
+  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "addServiceNote"\)/);
+  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "reportIncident"\)/);
   assert.match(portalJs, /data-service-action="note"/);
   assert.match(portalJs, /data-service-action="incident"/);
 });
@@ -70,15 +70,15 @@ test("worker supply form connects categories, callable workflow and optional pho
   assert.match(portalHtml, /data-supply-category="cleaning_products"/);
   assert.match(portalHtml, /data-supply-category="tools"/);
   assert.match(portalHtml, /data-supply-category="uniform"/);
-  assert.match(portalJs, /sparkSafeCallable\("createSupplyRequest"\)/);
-  assert.match(portalJs, /sparkSafeCallable\("updateSupplyRequest"\)/);
+  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "createSupplyRequest"\)/);
+  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "updateSupplyRequest"\)/);
   assert.match(portalJs, /uploadBytes/);
   assert.match(portalJs, /collection\(db, "supplyRequests"\)/);
 });
 
 
 test("worker can progress an assigned service in simple ordered steps", () => {
-  assert.match(portalJs, /sparkSafeCallable\("updateServiceStatus"\)/);
+  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "updateServiceStatus"\)/);
   assert.match(portalJs, /Voy en camino/);
   assert.match(portalJs, /Iniciar servicio/);
   assert.match(portalJs, /Finalizar servicio/);

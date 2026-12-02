@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const requestJs=await readFile(new URL("../../assets/js/service-request.js",import.meta.url),"utf8");
-const portalJs=await readFile(new URL("../../portal/portal.js",import.meta.url),"utf8");
+const requestJs=await readFile(new URL("../../src/service-request.ts",import.meta.url),"utf8");
+const portalJs=await readFile(new URL("../../src/portal/portal.ts",import.meta.url),"utf8");
 const portalHtml=await readFile(new URL("../../portal/index.html",import.meta.url),"utf8");
-const operations=await readFile(new URL("../../crm/modules/operations.js",import.meta.url),"utf8");
+const operations=await readFile(new URL("../../src/crm/modules/operations.ts",import.meta.url),"utf8");
 const home=await readFile(new URL("../../index.html",import.meta.url),"utf8");
 
 test("public customer flow uses the Cloudflare dispatcher",()=>{
