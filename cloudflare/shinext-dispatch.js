@@ -1,11 +1,33 @@
 const ALLOWED_ORIGINS=new Set([
   "https://shinext.site",
   "https://www.shinext.site",
+  "https://shinext.pages.dev",
   "https://shinex-e0c1f.web.app",
   "https://shinex-e0c1f.firebaseapp.com",
   "http://localhost:5000",
   "http://127.0.0.1:5000",
 ]);
+
+// Distancia real (haversine). Saltillo ~25.42,-101.0; la caja acepta
+// Coahuila y alrededores para no rechazar ubicaciones vecinas válidas.
+function validLatLon(lat,lon){
+  const la=Number(lat),lo=Number(lon);
+  return Number.isFinite(la)&&Number.isFinite(lo)&&la>=24.5&&la<=26.5&&lo>=-102.5&&lo<=-99.5;
+}
+function haversineKm(lat1,lon1,lat2,lon2){
+  const r=6371,rad=Math.PI/180;
+  const dLat=(lat2-lat1)*rad,dLon=(lon2-lon1)*rad;
+  const a=Math.sin(dLat/2)**2+Math.cos(lat1*rad)*Math.cos(lat2*rad)*Math.sin(dLon/2)**2;
+  return 2*r*Math.asin(Math.sqrt(a));
+}
+function distanceScore(km){
+  if(km==null)return 0;
+  if(km<=5)return 25;
+  if(km<=10)return 18;
+  if(km<=15)return 12;
+  if(km<=20)return 6;
+  return 0;
+}
 
 const BASE_PRICE={home:850,airbnb:950,office:1200,commerce:1350,industrial:2200};
 const CLEANING_MULTIPLIER={maintenance:1,deep:1.35,move:1.5};
@@ -78,17 +100,25 @@ function validService(payload){
 }
 
 async function rankCandidates(env,payload,preferredProviderUid=""){
-  const rows=await env.DB.prepare(`SELECT p.uid,p.zone,p.service_mode,p.service_types,p.rating,p.weekly_load,
+  const rows=await env.DB.prepare(`SELECT p.uid,p.zone,p.service_mode,p.service_types,p.rating,p.weekly_load,p.lat,p.lon,
     CASE WHEN a.available=1 THEN 1 ELSE 0 END AS is_available
     FROM providers p
     LEFT JOIN provider_availability a ON a.provider_uid=p.uid AND a.weekday=? AND a.time_window=?
     WHERE p.active=1`).bind(weekdayFromDate(payload.requestedDate),payload.timeWindow).all();
 
+  const hasClientCoords=validLatLon(payload.lat,payload.lon);
   return (rows.results||[]).map(provider=>{
     let score=0;
     let types=[];
     try{types=JSON.parse(provider.service_types||"[]");}catch{}
     if(normalize(provider.zone)===normalize(payload.zone))score+=35;
+    // Distancia real cuando cliente y prestador tienen coordenadas; si
+    // falta alguna, el ranking cae al proxy de zona (sin inventar nada).
+    let distanceKm=null;
+    if(hasClientCoords&&validLatLon(provider.lat,provider.lon)){
+      distanceKm=haversineKm(Number(payload.lat),Number(payload.lon),Number(provider.lat),Number(provider.lon));
+      score+=distanceScore(distanceKm);
+    }
     if(types.includes(payload.serviceType)||types.includes("all"))score+=25;
     if(Number(provider.is_available)===1)score+=25;
     if((payload.suppliesSource==="shinext"&&provider.service_mode==="shinext_partner")
@@ -99,7 +129,7 @@ async function rankCandidates(env,payload,preferredProviderUid=""){
     const modeCompatible=(payload.suppliesSource==="shinext"&&provider.service_mode==="shinext_partner")
       ||(payload.suppliesSource==="provider"&&provider.service_mode==="independent");
     const typeCompatible=types.includes(payload.serviceType)||types.includes("all");
-    return {...provider,score,modeCompatible,typeCompatible};
+    return {...provider,score,distanceKm:distanceKm==null?null:Math.round(distanceKm*10)/10,modeCompatible,typeCompatible};
   }).filter(provider=>Number(provider.is_available)===1&&provider.modeCompatible&&provider.typeCompatible&&provider.score>=35)
     .sort((a,b)=>b.score-a.score)
     .slice(0,3);
@@ -114,18 +144,22 @@ async function persistLead(env,payload,{repeatOfLeadId="",preferredProviderUid="
   const nextDate=nextSuggestedDate(payload.requestedDate,payload.frequency);
   const recurrenceConfirmationStatus=payload.frequency==="once"?"none":"pending_confirmation";
 
+  const leadLat=validLatLon(payload.lat,payload.lon)?Number(payload.lat):null;
+  const leadLon=validLatLon(payload.lat,payload.lon)?Number(payload.lon):null;
   await env.DB.prepare(`INSERT INTO leads(
     id,service_type,cleaning_level,zone,requested_date,time_window,space_size,frequency,supplies_source,
     details,client_name,client_phone,client_email,status,source,created_at,updated_at,
     client_price,commission_rate,worker_earning,tracking_token,pricing_version,
     quote_confirmed,quote_confirmed_at,payment_status,payment_amount,
-    preferred_provider_uid,repeat_of_lead_id,recurrence_status,next_suggested_date,recurrence_confirmation_status
-  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending','web',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+    preferred_provider_uid,repeat_of_lead_id,recurrence_status,next_suggested_date,recurrence_confirmation_status,
+    lat,lon
+  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending','web',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? ,?,?)`).bind(
     id,payload.serviceType,payload.cleaningLevel,payload.zone,payload.requestedDate,payload.timeWindow,
     payload.spaceSize,payload.frequency,payload.suppliesSource,payload.details,payload.clientName,
     payload.clientPhone,payload.clientEmail,now,now,pricing.clientPrice,pricing.commissionRate,
     pricing.workerEarning,trackingToken,pricing.pricingVersion,1,now,"not_started",pricing.clientPrice,
-    preferredProviderUid||null,repeatOfLeadId||null,recurrenceStatus,nextDate||null,recurrenceConfirmationStatus
+    preferredProviderUid||null,repeatOfLeadId||null,recurrenceStatus,nextDate||null,recurrenceConfirmationStatus,
+    leadLat,leadLon
   ).run();
 
   const candidates=await rankCandidates(env,payload,preferredProviderUid);
@@ -170,7 +204,10 @@ async function createLead(request,env){
     clientPhone:phone(body.clientPhone),
     clientEmail:clean(body.clientEmail,160).toLowerCase(),
     details:clean(body.details,700),
+    lat:Number(body.lat),
+    lon:Number(body.lon),
   };
+  const preferredProviderUid=clean(body.preferredProviderUid,160);
 
   if(!validService(payload)||!payload.zone||!payload.requestedDate||!payload.timeWindow||!payload.clientName||payload.clientPhone.length<10){
     return json(request,{error:"Completa los datos requeridos."},400);
@@ -182,7 +219,7 @@ async function createLead(request,env){
     return json(request,{error:"La cotización cambió. Actualiza el precio antes de continuar.",pricing},409);
   }
 
-  const created=await persistLead(env,payload);
+  const created=await persistLead(env,payload,{preferredProviderUid});
   return json(request,{
     ok:true,
     id:created.id,
@@ -194,14 +231,62 @@ async function createLead(request,env){
   },201);
 }
 
+/** Listado público de prestadores: solo perfiles activos y solo datos
+ *  públicos (nombre, zona, tipos, rating, servicios). Nunca teléfono ni
+ *  correo. Filtros: service, zone, lat/lon (distancia), limit. */
+async function listProviders(request,env){
+  const url=new URL(request.url);
+  const service=clean(url.searchParams.get("service")||"",40);
+  const zone=clean(url.searchParams.get("zone")||"",120);
+  const lat=Number(url.searchParams.get("lat"));
+  const lon=Number(url.searchParams.get("lon"));
+  const hasCoords=validLatLon(lat,lon);
+  const limit=Math.min(50,Math.max(1,Number(url.searchParams.get("limit")||20)||20));
+  const rows=await env.DB.prepare(`SELECT uid,display_name,zone,service_mode,service_types,rating,completed_services,lat,lon
+    FROM providers WHERE active=1 ORDER BY rating DESC, completed_services DESC LIMIT ?`).bind(limit*3).all();
+  let providers=(rows.results||[]).map(p=>{
+    let types=[];
+    try{types=JSON.parse(p.service_types||"[]");}catch{}
+    const distanceKm=hasCoords&&validLatLon(p.lat,p.lon)
+      ?Math.round(haversineKm(lat,lon,Number(p.lat),Number(p.lon))*10)/10:null;
+    return {
+      id:p.uid,
+      displayName:p.display_name||"Prestador Shinext",
+      zone:p.zone||"",
+      serviceMode:p.service_mode||"independent",
+      serviceTypes:types,
+      rating:Number(p.rating||0),
+      completedServices:Number(p.completed_services||0),
+      distanceKm,
+      hasLocation:validLatLon(p.lat,p.lon),
+    };
+  });
+  if(service&&["home","airbnb","office","commerce","industrial"].includes(service)){
+    providers=providers.filter(p=>p.serviceTypes.includes(service)||p.serviceTypes.includes("all"));
+  }
+  if(zone){
+    const needle=normalize(zone);
+    providers=providers.filter(p=>normalize(p.zone).includes(needle)||needle.includes(normalize(p.zone)));
+  }
+  if(hasCoords){
+    providers.sort((a,b)=>{
+      const da=a.distanceKm==null?Number.MAX_SAFE_INTEGER:a.distanceKm;
+      const db=b.distanceKm==null?Number.MAX_SAFE_INTEGER:b.distanceKm;
+      return da-db||b.rating-a.rating;
+    });
+  }
+  return json(request,{providers:providers.slice(0,limit),total:providers.length});
+}
+
 async function trackLead(request,env,token){
   if(!/^[a-f0-9]{64}$/i.test(token))return json(request,{error:"Seguimiento inválido."},404);
   const lead=await env.DB.prepare(`SELECT l.id,l.service_type,l.cleaning_level,l.zone,l.requested_date,l.time_window,
     l.space_size,l.frequency,l.supplies_source,l.status,l.client_price,l.payment_status,l.recurrence_status,
     l.next_suggested_date,l.recurrence_confirmation_status,l.client_confirmation_status,l.client_confirmed_at,
-    l.created_at,l.updated_at,
+    l.created_at,l.updated_at,l.assigned_worker_uid AS provider_uid,l.client_provider_decision,
     p.display_name AS provider_name,p.rating AS provider_rating,
     p.completed_services AS provider_completed_services,
+    (SELECT COUNT(*) FROM offers o WHERE o.lead_id=l.id AND o.status='declined_client') AS declined_count,
     CASE WHEN sr.id IS NULL THEN 0 ELSE 1 END AS rating_submitted
     FROM leads l
     LEFT JOIN providers p ON p.uid=l.assigned_worker_uid
@@ -246,7 +331,7 @@ async function repeatService(request,env,token){
   if(!/^[a-f0-9]{64}$/i.test(token))return json(request,{error:"Seguimiento inválido."},404);
   const body=await request.json();
   const source=await env.DB.prepare(`SELECT id,service_type,cleaning_level,zone,space_size,frequency,supplies_source,
-    details,client_name,client_phone,client_email,status,assigned_worker_uid
+    details,client_name,client_phone,client_email,status,assigned_worker_uid,lat,lon
     FROM leads WHERE tracking_token=?`).bind(token).first();
   if(!source)return json(request,{error:"No encontramos esa solicitud."},404);
   if(source.status!=="completed")return json(request,{error:"Podrás repetir el servicio cuando haya finalizado."},409);
@@ -270,6 +355,8 @@ async function repeatService(request,env,token){
     clientPhone:source.client_phone,
     clientEmail:source.client_email,
     details:source.details||"",
+    lat:source.lat,
+    lon:source.lon,
   };
   const preferredProvider=body.preferSameProvider===true?clean(source.assigned_worker_uid,160):"";
   const created=await persistLead(env,payload,{repeatOfLeadId:source.id,preferredProviderUid:preferredProvider});
@@ -300,7 +387,7 @@ async function updateRecurrence(request,env,token){
 
 async function confirmNextRecurring(request,env,token){
   if(!/^[a-f0-9]{64}$/i.test(token))return json(request,{error:"Seguimiento inválido."},404);
-  const source=await env.DB.prepare("SELECT id,service_type,cleaning_level,zone,requested_date,time_window,space_size,frequency,supplies_source,details,client_name,client_phone,client_email,status,assigned_worker_uid,recurrence_status,next_suggested_date FROM leads WHERE tracking_token=?").bind(token).first();
+  const source=await env.DB.prepare("SELECT id,service_type,cleaning_level,zone,requested_date,time_window,space_size,frequency,supplies_source,details,client_name,client_phone,client_email,status,assigned_worker_uid,recurrence_status,next_suggested_date,lat,lon FROM leads WHERE tracking_token=?").bind(token).first();
   if(!source)return json(request,{error:"No encontramos esa solicitud."},404);
   if(source.status!=="completed")return json(request,{error:"El servicio actual debe estar finalizado."},409);
   if(source.frequency==="once"||source.recurrence_status!=="active")return json(request,{error:"La recurrencia no está activa."},409);
@@ -319,6 +406,8 @@ async function confirmNextRecurring(request,env,token){
     clientPhone:source.client_phone,
     clientEmail:source.client_email,
     details:source.details||"",
+    lat:source.lat,
+    lon:source.lon,
   };
   const preferredProvider=clean(source.assigned_worker_uid,160);
   const created=await persistLead(env,payload,{repeatOfLeadId:source.id,preferredProviderUid:preferredProvider});
@@ -370,12 +459,84 @@ async function requestServiceReschedule(request,env,token){
   return json(request,{ok:true,client_confirmation_status:"needs_reschedule"});
 }
 
+/** El cliente acepta al prestador asignado: queda registrado y, si la
+ *  solicitud seguía en "assigned", pasa a "confirmed" (igual que la
+ *  confirmación de servicio existente). */
+async function acceptProvider(request,env,token){
+  if(!/^[a-f0-9]{64}$/i.test(token))return json(request,{error:"Seguimiento inválido."},404);
+  const lead=await env.DB.prepare("SELECT id,status,assigned_worker_uid FROM leads WHERE tracking_token=?").bind(token).first();
+  if(!lead)return json(request,{error:"No encontramos esa solicitud."},404);
+  if(!lead.assigned_worker_uid)return json(request,{error:"Aún no hay prestador asignado."},409);
+  if(!["assigned","confirmed"].includes(lead.status))return json(request,{error:"Este servicio ya no permite aceptar al prestador."},409);
+  const now=new Date().toISOString();
+  await env.DB.prepare("UPDATE leads SET client_provider_decision='accepted',client_confirmation_status='confirmed',client_confirmed_at=?,status='confirmed',updated_at=? WHERE id=?")
+    .bind(now,now,lead.id).run();
+  return json(request,{ok:true,client_provider_decision:"accepted",status:"confirmed"});
+}
+
+/** El cliente descarta al prestador asignado: se libera la asignación, la
+ *  oferta queda marcada como descartada por el cliente y se re-evalúan los
+ *  demás candidatos (las ofertas "covered" vuelven a "pending" para que el
+ *  siguiente prestador pueda aceptar). Si no queda nadie, la solicitud
+ *  queda en "pending" con needs_operations para que Operaciones la tome. */
+async function declineProvider(request,env,token){
+  if(!/^[a-f0-9]{64}$/i.test(token))return json(request,{error:"Seguimiento inválido."},404);
+  const lead=await env.DB.prepare(`SELECT id,service_type,cleaning_level,zone,requested_date,time_window,space_size,
+    frequency,supplies_source,details,client_name,client_phone,client_email,status,assigned_worker_uid,lat,lon
+    FROM leads WHERE tracking_token=?`).bind(token).first();
+  if(!lead)return json(request,{error:"No encontramos esa solicitud."},404);
+  if(!lead.assigned_worker_uid)return json(request,{error:"Aún no hay prestador asignado para descartar."},409);
+  if(!["assigned","confirmed"].includes(lead.status))return json(request,{error:"Este servicio ya no permite descartar al prestador."},409);
+  const now=new Date().toISOString();
+  const declinedUid=lead.assigned_worker_uid;
+  await env.DB.prepare("UPDATE offers SET status='declined_client',responded_at=? WHERE lead_id=? AND provider_uid=?")
+    .bind(now,lead.id,declinedUid).run();
+  await env.DB.prepare(`UPDATE leads SET status='pending',assigned_worker_uid=NULL,
+    client_provider_decision='declined',client_confirmation_status='pending',client_confirmed_at=NULL,updated_at=? WHERE id=?`)
+    .bind(now,lead.id).run();
+  const payload={
+    serviceType:lead.service_type,cleaningLevel:lead.cleaning_level,zone:lead.zone,
+    requestedDate:lead.requested_date,timeWindow:lead.time_window,spaceSize:lead.space_size,
+    frequency:lead.frequency,suppliesSource:lead.supplies_source,lat:lead.lat,lon:lead.lon,
+  };
+  const candidates=(await rankCandidates(env,payload)).filter(c=>c.uid!==declinedUid);
+  let matched=0;
+  for(let i=0;i<candidates.length;i++){
+    const existing=await env.DB.prepare("SELECT id,status FROM offers WHERE lead_id=? AND provider_uid=?")
+      .bind(lead.id,candidates[i].uid).first();
+    if(existing){
+      if(existing.status==="covered"){
+        await env.DB.prepare("UPDATE offers SET status='pending',rank=?,score=?,responded_at=NULL WHERE id=?")
+          .bind(i+1,candidates[i].score,existing.id).run();
+        matched++;
+      }
+    }else{
+      await env.DB.prepare(`INSERT INTO offers(id,lead_id,provider_uid,rank,score,status,created_at,client_price,commission_rate,worker_earning)
+        VALUES(?,?,?,?,?,'pending',?,?,?,?)`).bind(
+        crypto.randomUUID(),lead.id,candidates[i].uid,i+1,candidates[i].score,now,
+        null,null,null).run();
+      matched++;
+    }
+  }
+  return json(request,{
+    ok:true,
+    client_provider_decision:"declined",
+    status:"pending",
+    matched,
+    needsOperations:matched===0,
+    message:matched>0
+      ?"Prestador descartado. Estamos buscando otro prestador disponible."
+      :"Prestador descartado. No hay otro prestador disponible por ahora; Operaciones Shinext te contactará.",
+  });
+}
+
 export default {
   async fetch(request,env){
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers:cors(request)});
     const url=new URL(request.url);
     try{
       if(request.method==="GET"&&url.pathname==="/health")return json(request,{ok:true,service:"shinext-dispatch"});
+      if(request.method==="GET"&&url.pathname==="/providers")return listProviders(request,env);
       if(request.method==="POST"&&url.pathname==="/quote")return quoteRequest(request);
       if(request.method==="POST"&&url.pathname==="/leads")return createLead(request,env);
       const ratingMatch=url.pathname.match(/^\/track\/([a-f0-9]{64})\/rating$/i);
@@ -392,6 +553,10 @@ export default {
       if(request.method==="POST"&&skipNextMatch)return skipNextRecurring(request,env,skipNextMatch[1]);
       const recurrenceMatch=url.pathname.match(/^\/track\/([a-f0-9]{64})\/recurrence$/i);
       if(request.method==="POST"&&recurrenceMatch)return updateRecurrence(request,env,recurrenceMatch[1]);
+      const acceptMatch=url.pathname.match(/^\/track\/([a-f0-9]{64})\/accept-provider$/i);
+      if(request.method==="POST"&&acceptMatch)return acceptProvider(request,env,acceptMatch[1]);
+      const declineMatch=url.pathname.match(/^\/track\/([a-f0-9]{64})\/decline-provider$/i);
+      if(request.method==="POST"&&declineMatch)return declineProvider(request,env,declineMatch[1]);
       const trackMatch=url.pathname.match(/^\/track\/([a-f0-9]{64})$/i);
       if(request.method==="GET"&&trackMatch)return trackLead(request,env,trackMatch[1]);
       return json(request,{error:"Not found"},404);

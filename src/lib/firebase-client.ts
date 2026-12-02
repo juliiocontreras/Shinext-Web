@@ -1,0 +1,158 @@
+// Cliente Firebase para el frontend Shinext (TypeScript).
+//
+// CAMBIO CLAVE PARA CLOUDFLARE PAGES: el original cargaba la configuración
+// desde /__/firebase/init.json en el top-level del módulo. Ese endpoint
+// SOLO existe en Firebase Hosting, así que en Pages el import rompía TODA
+// la página que lo usaba (solicitar, portal, CRM, trabaja).
+//
+// Ahora la inicialización es perezosa: getFirebase() resuelve los servicios
+// cuando hay configuración y rechaza con FirebaseUnavailableError cuando no
+// la hay. El flujo central del marketplace (cotizador + dispatch +
+// seguimiento) vive en Workers Cloudflare + D1 y NO depende de Firebase, así
+// que la web pública funciona en Pages sin él. El espejo a Firestore es
+// best-effort. Portal y CRM muestran un aviso claro en vez de una pantalla
+// en blanco cuando Firebase no está configurado.
+//
+// Para activar Firebase en Pages (decisión de Julio, pendiente): definir la
+// configuración pública del proyecto shinex-e0c1f en el build con variables
+// VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID,
+// VITE_FIREBASE_STORAGE_BUCKET y VITE_FIREBASE_APP_ID, o servir
+// /__/firebase/init.json. La apiKey web de Firebase es pública por diseño;
+// lo que NUNCA va en el frontend son llaves de servicio o secretos.
+import { initializeApp, type FirebaseApp } from "firebase/app";
+import {
+  connectAuthEmulator,
+  getAuth,
+  type Auth,
+} from "firebase/auth";
+import {
+  connectFirestoreEmulator,
+  getFirestore,
+  type Firestore,
+} from "firebase/firestore";
+import {
+  connectFunctionsEmulator,
+  getFunctions,
+  type Functions,
+} from "firebase/functions";
+import {
+  connectStorageEmulator,
+  getStorage,
+  type FirebaseStorage,
+} from "firebase/storage";
+import type { FirebaseConfig } from "./types";
+
+export class FirebaseUnavailableError extends Error {
+  constructor(message = "Firebase no está configurado en este despliegue.") {
+    super(message);
+    this.name = "FirebaseUnavailableError";
+  }
+}
+
+export interface FirebaseServices {
+  app: FirebaseApp;
+  auth: Auth;
+  db: Firestore;
+  storage: FirebaseStorage;
+  functions: Functions;
+}
+
+const isLocal =
+  typeof window !== "undefined" &&
+  ["localhost", "127.0.0.1"].includes(window.location.hostname);
+
+const localConfig: FirebaseConfig = {
+  apiKey: "demo",
+  authDomain: "demo-shinext-local.firebaseapp.com",
+  projectId: "demo-shinext-local",
+  storageBucket: "demo-shinext-local.appspot.com",
+  appId: "1:123456789:web:demo-shinext-local",
+};
+
+const requestedCapabilities =
+  (typeof window !== "undefined" && window.SHINEXT_FIREBASE_CAPABILITIES) || {};
+
+/** En Spark (plan gratuito) Functions y Storage están desactivados en prod. */
+export const firebaseCapabilities = Object.freeze({
+  functions: isLocal || requestedCapabilities.functions === true,
+  storage: isLocal || requestedCapabilities.storage === true,
+});
+
+function envConfig(): FirebaseConfig | null {
+  const apiKey = import.meta.env.VITE_FIREBASE_API_KEY as string | undefined;
+  const authDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined;
+  const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined;
+  const storageBucket = import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined;
+  const appId = import.meta.env.VITE_FIREBASE_APP_ID as string | undefined;
+  if (!apiKey || !authDomain || !projectId || !storageBucket || !appId) return null;
+  return { apiKey, authDomain, projectId, storageBucket, appId };
+}
+
+async function loadFirebaseConfig(): Promise<FirebaseConfig> {
+  if (isLocal) return localConfig;
+  if (typeof window !== "undefined" && window.SHINEXT_FIREBASE_CONFIG) {
+    return window.SHINEXT_FIREBASE_CONFIG;
+  }
+  const fromEnv = envConfig();
+  if (fromEnv) return fromEnv;
+  // Solo existe en Firebase Hosting; en Pages responde 404 y se degrada.
+  const response = await fetch("/__/firebase/init.json", {
+    cache: "no-store",
+    credentials: "same-origin",
+  });
+  if (!response.ok) {
+    throw new FirebaseUnavailableError(
+      "Firebase no está configurado en este despliegue. " +
+        "El Portal y el CRM necesitan la configuración pública de Firebase (ver docs/cloudflare-pages.md).",
+    );
+  }
+  // En Pages, /__/firebase/init.json NO existe: el fallback sirve index.html
+  // con 200, así que response.json() revienta con un SyntaxError crudo
+  // ("JSON.parse: unexpected character…") que llegaba tal cual a la pantalla
+  // del Portal/CRM. Un JSON inválido es también "Firebase no configurado".
+  let parsed: unknown;
+  try {
+    parsed = await response.json();
+  } catch {
+    throw new FirebaseUnavailableError(
+      "Firebase no está configurado en este despliegue. " +
+        "El Portal y el CRM necesitan la configuración pública de Firebase (ver docs/cloudflare-pages.md).",
+    );
+  }
+  if (!parsed || typeof parsed !== "object" || !("apiKey" in parsed) || !("projectId" in parsed)) {
+    throw new FirebaseUnavailableError(
+      "Firebase no está configurado en este despliegue. " +
+        "El Portal y el CRM necesitan la configuración pública de Firebase (ver docs/cloudflare-pages.md).",
+    );
+  }
+  return parsed as FirebaseConfig;
+}
+
+let servicesPromise: Promise<FirebaseServices> | null = null;
+
+/** Inicializa Firebase una sola vez; rechaza si no hay configuración. */
+export function getFirebase(): Promise<FirebaseServices> {
+  if (!servicesPromise) {
+    servicesPromise = (async (): Promise<FirebaseServices> => {
+      const firebaseConfig = await loadFirebaseConfig();
+      const app = initializeApp(firebaseConfig);
+      const auth = getAuth(app);
+      const db = getFirestore(app);
+      const storage = getStorage(app);
+      const functions = getFunctions(app, "us-central1");
+      if (isLocal && !window.__SHINEXT_FIREBASE_EMULATORS_CONNECTED__) {
+        connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+        connectFirestoreEmulator(db, "127.0.0.1", 8080);
+        connectFunctionsEmulator(functions, "127.0.0.1", 5001);
+        connectStorageEmulator(storage, "127.0.0.1", 9199);
+        window.__SHINEXT_FIREBASE_EMULATORS_CONNECTED__ = true;
+      }
+      return { app, auth, db, storage, functions };
+    })();
+    // Si falla, permitir un reintento posterior en vez de cachear el error.
+    servicesPromise.catch(() => {
+      servicesPromise = null;
+    });
+  }
+  return servicesPromise;
+}

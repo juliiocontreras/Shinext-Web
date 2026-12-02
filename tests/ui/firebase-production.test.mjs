@@ -19,7 +19,7 @@ test("local Firebase development uses a demo project id", () => {
 });
 
 test("service worker never intercepts Firebase reserved or private app routes", () => {
-  assert.match(serviceWorker, /PRIVATE_PREFIXES\s*=\s*\['\/crm\/', '\/portal\/', '\/__\/'\]/);
+  assert.match(serviceWorker, /PRIVATE_PREFIXES\s*=\s*\['\/crm\/', '\/portal\/', '\/__\/', '\/seguimiento\/'\]/);
   assert.match(serviceWorker, /PRIVATE_PREFIXES\.some/);
   assert.match(serviceWorker, /if \(!SHELL_PATHS\.has\(url\.pathname\)\) return/);
 });

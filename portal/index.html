@@ -36,15 +36,15 @@
         </div>
         <div class="priority-grid">
           <article class="priority-card featured">
-            <span class="priority-icon" aria-hidden="true">◷</span>
+            <span class="priority-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
             <div><small>Próximo servicio</small><strong id="next-service">Sin servicios programados</strong><span>Cuando tengas uno, aparecerá aquí.</span></div>
           </article>
           <article class="priority-card">
-            <span class="priority-icon" aria-hidden="true">!</span>
+            <span class="priority-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
             <div><small>Solicitudes nuevas</small><strong id="pending-offers">0</strong><span>Servicios por aceptar o rechazar.</span></div>
           </article>
           <article class="priority-card">
-            <span class="priority-icon" aria-hidden="true">$</span>
+            <span class="priority-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
             <div><small>Ganancias pendientes</small><strong id="pending-earnings">$0</strong><span>Pagos aún no marcados como pagados.</span></div>
           </article>
         </div>
@@ -52,9 +52,9 @@
         <section class="quick-card">
           <h2>Acciones rápidas</h2>
           <div class="quick-actions">
-            <button type="button" data-go-view="services"><span aria-hidden="true">✓</span> Ver solicitudes</button>
-            <button type="button" data-go-view="calendar"><span aria-hidden="true">▦</span> Mi disponibilidad</button>
-            <button type="button" data-go-view="supplies"><span aria-hidden="true">+</span> Reportar insumo</button>
+            <button type="button" data-go-view="services"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span> Ver solicitudes</button>
+            <button type="button" data-go-view="calendar"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span> Mi disponibilidad</button>
+            <button type="button" data-go-view="supplies"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span> Reportar insumo</button>
           </div>
         </section>
       </section>
@@ -80,10 +80,17 @@
           <button id="availability-save" class="portal-button primary" type="submit">Guardar disponibilidad</button>
           <div id="availability-status" class="portal-status" aria-live="polite"></div>
         </form>
+        <section class="availability-card" aria-labelledby="location-title">
+          <div class="section-title compact"><div><p>Ubicación</p><h2 id="location-title">¿Dónde trabajas?</h2></div></div>
+          <p class="section-helper">Con tu ubicación, Shinext te asigna servicios cercanos por distancia real. Sin ella, se usa tu zona registrada.</p>
+          <p id="provider-location-status" class="section-helper">Sin ubicación registrada.</p>
+          <button id="provider-location-button" class="portal-button primary" type="button">Usar mi ubicación</button>
+          <div id="provider-location-feedback" class="portal-status" aria-live="polite"></div>
+        </section>
         <div class="section-title service-subsection"><div><p>Calendario</p><h2>Mis próximos servicios</h2></div></div>
         <div id="calendar-list" class="calendar-list">
           <div class="calendar-placeholder">
-            <span aria-hidden="true">▦</span>
+            <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             <strong>Tu agenda aparecerá aquí</strong>
             <p>Mostraremos únicamente los días y horarios en los que tengas servicios confirmados.</p>
           </div>
@@ -109,9 +116,9 @@
           <div id="service-supply-checklist" class="checklist-list"><p class="section-helper">Cargando checklist de insumos…</p></div>
         </section>
         <div class="supply-grid">
-          <button type="button" class="supply-card" data-supply-category="cleaning_products"><span aria-hidden="true">◉</span><strong>Productos de limpieza</strong><small>Químicos y consumibles</small></button>
-          <button type="button" class="supply-card" data-supply-category="tools"><span aria-hidden="true">⌁</span><strong>Herramientas</strong><small>Escobas, trapeadores y equipo</small></button>
-          <button type="button" class="supply-card" data-supply-category="uniform"><span aria-hidden="true">◇</span><strong>Uniforme</strong><small>Prendas o reposiciones</small></button>
+          <button type="button" class="supply-card" data-supply-category="cleaning_products"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg></span><strong>Productos de limpieza</strong><small>Químicos y consumibles</small></button>
+          <button type="button" class="supply-card" data-supply-category="tools"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></span><strong>Herramientas</strong><small>Escobas, trapeadores y equipo</small></button>
+          <button type="button" class="supply-card" data-supply-category="uniform"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg></span><strong>Uniforme</strong><small>Prendas o reposiciones</small></button>
         </div>
         <form id="supply-request-form" class="supply-form" hidden>
           <input id="supply-category" name="category" type="hidden">
@@ -146,14 +153,14 @@
     </main>
 
     <nav class="portal-nav" aria-label="Navegación del portal">
-      <button class="active" type="button" data-nav-view="home"><span aria-hidden="true">⌂</span><small>Inicio</small></button>
-      <button type="button" data-nav-view="services"><span aria-hidden="true">✓</span><small>Servicios</small></button>
-      <button type="button" data-nav-view="calendar"><span aria-hidden="true">▦</span><small>Disponibilidad</small></button>
-      <button type="button" data-nav-view="earnings"><span aria-hidden="true">$</span><small>Ganancias</small></button>
-      <button type="button" data-nav-view="supplies"><span aria-hidden="true">+</span><small>Insumos</small></button>
+      <button class="active" type="button" data-nav-view="home"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span><small>Inicio</small></button>
+      <button type="button" data-nav-view="services"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span><small>Servicios</small></button>
+      <button type="button" data-nav-view="calendar"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span><small>Disponibilidad</small></button>
+      <button type="button" data-nav-view="earnings"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span><small>Ganancias</small></button>
+      <button type="button" data-nav-view="supplies"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span><small>Insumos</small></button>
     </nav>
   </div>
 
-  <script type="module" src="/portal/portal.js"></script>
+  <script type="module" src="/src/portal/portal.ts"></script>
 </body>
 </html>

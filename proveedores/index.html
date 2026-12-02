@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#062d70">
+  <meta name="description" content="Busca prestadores de limpieza en Saltillo por tipo de servicio y zona. Shinext te muestra perfiles verificados con calificación y servicios realizados.">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/brand/shinext-icon-192.png">
+  <link rel="stylesheet" href="/proveedores/proveedores.css">
+  <title>Prestadores de limpieza en Saltillo | Shinext</title>
+</head>
+<body>
+<header class="providers-header">
+  <a href="/" aria-label="Volver a Shinext"><img src="/brand/shinext-logo.webp" alt="Shinext"></a>
+  <span>Saltillo</span>
+</header>
+<main class="providers-shell">
+  <section class="providers-intro">
+    <p>Marketplace</p>
+    <h1>¿Quién limpia en tu zona?</h1>
+    <span>Busca prestadores verificados por tipo de servicio y zona. Cuando solicites, podrás preferir a uno de ellos y Shinext coordina la asignación por disponibilidad y distancia.</span>
+  </section>
+
+  <form id="providers-search-form" class="providers-filters">
+    <label>Tipo de servicio
+      <select name="service">
+        <option value="">Todos los servicios</option>
+        <option value="home">Casa y hogar</option>
+        <option value="airbnb">Airbnb</option>
+        <option value="office">Oficina</option>
+        <option value="commerce">Comercio</option>
+        <option value="industrial">Industrial</option>
+      </select>
+    </label>
+    <label>Zona o colonia
+      <input name="zone" maxlength="120" autocomplete="address-level3" placeholder="Ej. República, Centro">
+    </label>
+    <div class="providers-location">
+      <button id="providers-location-button" type="button">Usar mi ubicación</button>
+      <span id="providers-location-status">Opcional: ordena por distancia real.</span>
+    </div>
+    <button id="providers-search-button" type="submit">Buscar prestadores</button>
+  </form>
+
+  <p id="providers-count" class="providers-count" aria-live="polite"></p>
+  <section id="providers-loading" class="providers-card">
+    <div class="loader" aria-hidden="true"></div>
+    <strong>Buscando prestadores…</strong>
+  </section>
+  <section id="providers-list" class="providers-list" hidden></section>
+  <section id="providers-empty" class="providers-card" hidden>
+    <strong>Aún no hay prestadores publicados con esos filtros.</strong>
+    <span>Prueba con otra zona o sin filtro de servicio. También puedes solicitar directamente y Shinext buscará disponibilidad por ti.</span>
+    <a href="/solicitar/">Solicitar limpieza</a>
+  </section>
+  <section id="providers-error" class="providers-card error-card" hidden>
+    <strong>No pudimos cargar los prestadores.</strong>
+    <span>Revisa tu conexión e inténtalo nuevamente.</span>
+  </section>
+</main>
+<script type="module" src="/src/providers.ts"></script>
+</body>
+</html>

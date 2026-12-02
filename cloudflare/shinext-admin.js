@@ -1,6 +1,6 @@
 const PROJECT_ID="shinex-e0c1f";
 const ALLOWED_ORIGINS=new Set([
-  "https://shinext.site","https://www.shinext.site","https://shinex-e0c1f.web.app",
+  "https://shinext.site","https://www.shinext.site","https://shinext.pages.dev","https://shinex-e0c1f.web.app",
   "http://localhost:5000","http://127.0.0.1:5000"
 ]);
 

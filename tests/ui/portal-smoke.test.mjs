@@ -30,20 +30,27 @@ test("login uses email and password authentication", () => {
 });
 
 test("portal connects worker offers to callable accept/reject flow", () => {
-  assert.match(portalJs, /httpsCallable\(functions, "respondToOffer"\)/);
+  assert.match(portalJs, /sparkSafeCallable\("respondToOffer"\)/);
+  assert.match(portalJs, /const invoke = httpsCallable\(functions, name\)/);
   assert.match(portalJs, /where\("workerUid", "==", user\.uid\)/);
   assert.match(portalJs, /data-offer-action="accept"/);
   assert.match(portalJs, /data-offer-action="reject"/);
 });
 
 test("portal never renders client price or Shinext margin in offer cards", () => {
-  assert.doesNotMatch(portalJs, /clientPrice|shinextMargin|marginShinext/);
+  // client_price is read from the dispatcher payload (see
+  // "provider offers show defined earning from dispatcher") but must never
+  // be interpolated into a rendered card: only workerEarning is shown.
+  assert.doesNotMatch(portalJs, /\$\{[^}]*clientPrice[^}]*\}/);
+  assert.doesNotMatch(portalJs, /formatMoney\([^)]*clientPrice[^)]*\)/);
+  assert.doesNotMatch(portalJs, /shinextMargin|marginShinext/);
+  assert.match(portalJs, /formatMoney\(view\.workerEarning\)/);
 });
 
 
 test("confirmed services expose note and incident actions", () => {
-  assert.match(portalJs, /httpsCallable\(functions, "addServiceNote"\)/);
-  assert.match(portalJs, /httpsCallable\(functions, "reportIncident"\)/);
+  assert.match(portalJs, /sparkSafeCallable\("addServiceNote"\)/);
+  assert.match(portalJs, /sparkSafeCallable\("reportIncident"\)/);
   assert.match(portalJs, /data-service-action="note"/);
   assert.match(portalJs, /data-service-action="incident"/);
 });
@@ -63,15 +70,15 @@ test("worker supply form connects categories, callable workflow and optional pho
   assert.match(portalHtml, /data-supply-category="cleaning_products"/);
   assert.match(portalHtml, /data-supply-category="tools"/);
   assert.match(portalHtml, /data-supply-category="uniform"/);
-  assert.match(portalJs, /httpsCallable\(functions, "createSupplyRequest"\)/);
-  assert.match(portalJs, /httpsCallable\(functions, "updateSupplyRequest"\)/);
+  assert.match(portalJs, /sparkSafeCallable\("createSupplyRequest"\)/);
+  assert.match(portalJs, /sparkSafeCallable\("updateSupplyRequest"\)/);
   assert.match(portalJs, /uploadBytes/);
   assert.match(portalJs, /collection\(db, "supplyRequests"\)/);
 });
 
 
 test("worker can progress an assigned service in simple ordered steps", () => {
-  assert.match(portalJs, /httpsCallable\(functions, "updateServiceStatus"\)/);
+  assert.match(portalJs, /sparkSafeCallable\("updateServiceStatus"\)/);
   assert.match(portalJs, /Voy en camino/);
   assert.match(portalJs, /Iniciar servicio/);
   assert.match(portalJs, /Finalizar servicio/);

@@ -46,6 +46,19 @@
       <strong id="tracking-provider-name">Prestador Shinext</strong>
       <span id="tracking-provider-rating">Sin calificaciones todavía</span>
     </section>
+
+    <section id="provider-decision-card" class="provider-decision-card" hidden>
+      <div>
+        <small>Tu prestador asignado</small>
+        <strong>¿Te funciona este prestador?</strong>
+        <span id="provider-decision-helper">Si lo aceptas, el servicio queda confirmado con él. Si lo descartas, buscamos otro prestador disponible.</span>
+      </div>
+      <div class="provider-decision-actions">
+        <button id="accept-provider" type="button">Aceptar prestador</button>
+        <button id="decline-provider" class="secondary" type="button">Descartar y buscar otro</button>
+      </div>
+      <div id="provider-decision-status" class="rating-status" aria-live="polite"></div>
+    </section>
     <dl class="tracking-details">
       <div><dt>Servicio</dt><dd id="tracking-service">—</dd></div>
       <div><dt>Zona</dt><dd id="tracking-zone">—</dd></div>
@@ -116,9 +129,9 @@
         <h3>¿Cómo estuvo tu experiencia?</h3>
       </div>
       <div class="rating-stars" role="radiogroup" aria-label="Calificación">
-        <label><input type="radio" name="rating" value="1" required><span>1★</span></label><label><input type="radio" name="rating" value="2" required><span>2★</span></label><label><input type="radio" name="rating" value="3" required><span>3★</span></label><label><input type="radio" name="rating" value="4" required><span>4★</span></label><label><input type="radio" name="rating" value="5" required><span>5★</span></label>
+        <label><input type="radio" name="rating" value="1" required><span>1</span></label><label><input type="radio" name="rating" value="2" required><span>2</span></label><label><input type="radio" name="rating" value="3" required><span>3</span></label><label><input type="radio" name="rating" value="4" required><span>4</span></label><label><input type="radio" name="rating" value="5" required><span>5</span></label>
       </div>
-      <label>Comentario <small>(opcional)</small><textarea name="comment" rows="3" maxlength="500" placeholder="Cuéntanos qué salió bien o qué podemos mejorar."></textarea></label>
+      <label><span>Comentario&nbsp;<small>(opcional)</small></span><textarea name="comment" rows="3" maxlength="500" placeholder="Cuéntanos qué salió bien o qué podemos mejorar."></textarea></label>
       <button type="submit">Enviar calificación</button>
       <div id="rating-status" class="rating-status" aria-live="polite"></div>
     </form>
@@ -130,6 +143,6 @@
     <a href="/solicitar/">Crear una nueva solicitud</a>
   </section>
 </main>
-<script type="module" src="/assets/js/request-tracking.js"></script>
+<script type="module" src="/src/request-tracking.ts"></script>
 </body>
 </html>

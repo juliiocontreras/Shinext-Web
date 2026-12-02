@@ -22,7 +22,7 @@ test("service cards preserve service intent when opening request flow",()=>{
     assert.match(home,new RegExp(`\\/solicitar\\/\\?service=${type}`));
   }
   assert.match(requestJs,/URLSearchParams/);
-  assert.match(requestJs,/searchParams\.get\("service"\)/);
+  assert.match(requestJs,/new URLSearchParams\(window\.location\.search\)\.get\("service"\)/);
 });
 
 test("request flow is chunked into three understandable steps and prevents past dates",()=>{

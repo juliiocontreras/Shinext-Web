@@ -18,6 +18,7 @@
   <meta property="og:url" content="https://shinext.site/trabaja/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/styles-desktop.css">
   <link rel="stylesheet" href="/trabaja/trabaja.css">
 </head>
 <body class="apply-page">
@@ -53,6 +54,12 @@
         <label>Zona o colonia
           <input name="zone" autocomplete="address-level3" required maxlength="120" placeholder="Ej. República, Centro, Mirasierra">
         </label>
+        <div class="apply-location">
+          <button id="application-location-button" type="button">Usar mi ubicación</button>
+          <span id="application-location-status">Opcional: con tu ubicación, Shinext te asigna servicios más cercanos a ti.</span>
+        </div>
+        <input name="lat" type="hidden">
+        <input name="lon" type="hidden">
       </div>
 
       <div class="form-section">
@@ -92,15 +99,15 @@
         <h2>3. Verificación documental</h2>
         <p class="helper">Formatos permitidos: PDF, JPG o PNG. Máximo 10 MB por archivo.</p>
 
-        <label>Identificación oficial con fotografía <span aria-hidden="true">*</span>
+        <label><span>Identificación oficial con fotografía <span aria-hidden="true">*</span></span>
           <input name="identityDocument" type="file" accept=".pdf,image/jpeg,image/png" required>
         </label>
 
-        <label>Comprobante de domicilio <span aria-hidden="true">*</span>
+        <label><span>Comprobante de domicilio <span aria-hidden="true">*</span></span>
           <input name="addressDocument" type="file" accept=".pdf,image/jpeg,image/png" required>
         </label>
 
-        <label>Último comprobante de estudios <small>(opcional)</small>
+        <label><span>Último comprobante de estudios&nbsp;<small>(opcional)</small></span>
           <input name="studiesDocument" type="file" accept=".pdf,image/jpeg,image/png">
         </label>
       </div>
@@ -120,6 +127,6 @@
     </form>
   </main>
 
-  <script type="module" src="/assets/js/worker-application.js"></script>
+  <script type="module" src="/src/worker-application.ts"></script>
 </body>
 </html>

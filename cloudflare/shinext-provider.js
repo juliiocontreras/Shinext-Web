@@ -1,8 +1,15 @@
 const PROJECT_ID="shinex-e0c1f";
 const ALLOWED_ORIGINS=new Set([
-  "https://shinext.site","https://www.shinext.site","https://shinex-e0c1f.web.app",
+  "https://shinext.site","https://www.shinext.site","https://shinext.pages.dev","https://shinex-e0c1f.web.app",
   "http://localhost:5000","http://127.0.0.1:5000"
 ]);
+
+// Ubicación opcional del prestador (Saltillo y alrededores). Fuera de la
+// caja se rechaza para no guardar coordenadas basura.
+function validLatLon(lat,lon){
+  const la=Number(lat),lo=Number(lon);
+  return Number.isFinite(la)&&Number.isFinite(lo)&&la>=24.5&&la<=26.5&&lo>=-102.5&&lo<=-99.5;
+}
 
 function cors(request){
   const origin=request.headers.get("Origin")||"";
@@ -48,17 +55,41 @@ async function saveProfile(request,env,user){
   const uid=user.user_id||user.sub;
   const mode=body.serviceMode==="shinext_partner"?"shinext_partner":"independent";
   const types=Array.isArray(body.serviceTypes)?body.serviceTypes.filter(value=>["home","airbnb","office","commerce","industrial","all"].includes(value)).slice(0,6):["all"];
-  await env.DB.prepare(`INSERT INTO providers(uid,display_name,zone,service_mode,service_types,active,rating,weekly_load,updated_at)
-    VALUES(?,?,?,?,?,1,5,0,?)
-    ON CONFLICT(uid) DO UPDATE SET
-      display_name=excluded.display_name,
-      zone=excluded.zone,
-      service_mode=excluded.service_mode,
-      service_types=excluded.service_types,
-      active=1,
-      updated_at=excluded.updated_at`)
-    .bind(uid,clean(body.displayName,120),clean(body.zone,120),mode,JSON.stringify(types),new Date().toISOString()).run();
-  return json(request,{ok:true});
+  // lat/lon opcionales: solo se guardan si vienen válidos; si el prestador
+  // los borra (null explícito) se limpian, si no vienen no se tocan.
+  const hasCoords=body.lat!==undefined||body.lon!==undefined;
+  const coordsValid=hasCoords&&validLatLon(body.lat,body.lon);
+  if(hasCoords&&body.lat!==null&&body.lon!==null&&!coordsValid){
+    return json(request,{error:"Ubicación fuera del área de servicio."},400);
+  }
+  const lat=coordsValid?Number(body.lat):body.lat===null?null:undefined;
+  const lon=coordsValid?Number(body.lon):body.lon===null?null:undefined;
+  if(lat===undefined){
+    await env.DB.prepare(`INSERT INTO providers(uid,display_name,zone,service_mode,service_types,active,rating,weekly_load,updated_at)
+      VALUES(?,?,?,?,?,1,5,0,?)
+      ON CONFLICT(uid) DO UPDATE SET
+        display_name=excluded.display_name,
+        zone=excluded.zone,
+        service_mode=excluded.service_mode,
+        service_types=excluded.service_types,
+        active=1,
+        updated_at=excluded.updated_at`)
+      .bind(uid,clean(body.displayName,120),clean(body.zone,120),mode,JSON.stringify(types),new Date().toISOString()).run();
+  }else{
+    await env.DB.prepare(`INSERT INTO providers(uid,display_name,zone,service_mode,service_types,active,rating,weekly_load,updated_at,lat,lon)
+      VALUES(?,?,?,?,?,1,5,0,?,?,?)
+      ON CONFLICT(uid) DO UPDATE SET
+        display_name=excluded.display_name,
+        zone=excluded.zone,
+        service_mode=excluded.service_mode,
+        service_types=excluded.service_types,
+        active=1,
+        lat=excluded.lat,
+        lon=excluded.lon,
+        updated_at=excluded.updated_at`)
+      .bind(uid,clean(body.displayName,120),clean(body.zone,120),mode,JSON.stringify(types),new Date().toISOString(),lat,lon).run();
+  }
+  return json(request,{ok:true,hasLocation:lat!=null});
 }
 
 async function saveAvailability(request,env,user){
@@ -78,23 +109,15 @@ async function saveAvailability(request,env,user){
 
 async function getProfileSummary(request,env,user){
   const uid=user.user_id||user.sub;
-  const profile=await env.DB.prepare("SELECT rating,completed_services,service_mode,zone FROM providers WHERE uid=?").bind(uid).first();
+  const profile=await env.DB.prepare("SELECT rating,completed_services,service_mode,zone,lat,lon FROM providers WHERE uid=?").bind(uid).first();
   return json(request,{
     rating:Number(profile?.rating||0),
     completed_services:Number(profile?.completed_services||0),
     service_mode:profile?.service_mode||"independent",
     zone:profile?.zone||"",
-  });
-}
-
-async function getProfileSummary(request,env,user){
-  const uid=user.user_id||user.sub;
-  const profile=await env.DB.prepare("SELECT rating,completed_services,service_mode,zone FROM providers WHERE uid=?").bind(uid).first();
-  return json(request,{
-    rating:Number(profile?.rating||0),
-    completed_services:Number(profile?.completed_services||0),
-    service_mode:profile?.service_mode||"independent",
-    zone:profile?.zone||"",
+    lat:profile?.lat??null,
+    lon:profile?.lon??null,
+    hasLocation:profile?.lat!=null&&profile?.lon!=null,
   });
 }
 
@@ -149,7 +172,6 @@ export default {
     try{
       if(request.method==="GET"&&url.pathname==="/health")return json(request,{ok:true,service:"shinext-provider"});
       const user=await verifyWorker(request);
-      if(request.method==="GET"&&url.pathname==="/me")return getProfileSummary(request,env,user);
       if(request.method==="GET"&&url.pathname==="/me")return getProfileSummary(request,env,user);
       if(request.method==="POST"&&url.pathname==="/profile")return saveProfile(request,env,user);
       if(request.method==="POST"&&url.pathname==="/availability")return saveAvailability(request,env,user);

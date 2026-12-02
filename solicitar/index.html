@@ -43,6 +43,12 @@
       <label>Zona o colonia
         <input name="zone" required maxlength="120" autocomplete="address-level3" placeholder="Ej. República, Centro">
       </label>
+      <div class="request-location">
+        <button id="request-location-button" type="button">Usar mi ubicación</button>
+        <span id="request-location-status">Opcional: mejora la asignación por distancia real.</span>
+      </div>
+      <input name="lat" type="hidden">
+      <input name="lon" type="hidden">
       <label>Tamaño aproximado
         <select name="spaceSize" required>
           <option value="small">Hasta 80 m²</option>
@@ -82,7 +88,7 @@
         </select>
       </label>
     </div>
-    <label>Indicaciones <small>(opcional)</small>
+    <label><span>Indicaciones&nbsp;<small>(opcional)</small></span>
       <textarea name="details" maxlength="700" rows="4" placeholder="Mascotas, estacionamiento, áreas prioritarias..."></textarea>
     </label>
 
@@ -110,7 +116,7 @@
       <label>Teléfono
         <input name="clientPhone" required maxlength="20" inputmode="tel" autocomplete="tel">
       </label>
-      <label>Correo <small>(opcional)</small>
+      <label><span>Correo&nbsp;<small>(opcional)</small></span>
         <input name="clientEmail" type="email" maxlength="160" autocomplete="email">
       </label>
     </div>
@@ -123,7 +129,7 @@
 </form>
 
 <section id="request-success" class="success-card" hidden>
-  <span>✓</span>
+  <span><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span>
   <h2>Solicitud recibida</h2>
   <p>Tu folio es <strong id="request-folio"></strong>.</p>
   <div class="quote-result">
@@ -135,5 +141,5 @@
   <a class="secondary-success-link" href="/">Volver al inicio</a>
 </section>
 </main>
-<script type="module" src="/assets/js/service-request.js"></script>
+<script type="module" src="/src/service-request.ts"></script>
 </body></html>
