@@ -20,7 +20,7 @@ export interface ContentView extends CrmView {
 
 type SparkModeError = Error & { code?: string };
 
-function sparkSafeCallable(
+export function sparkSafeCallable(
   name: string,
 ): (payload: Record<string, unknown>) => Promise<unknown> {
   return async (payload) => {
