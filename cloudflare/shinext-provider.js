@@ -23,6 +23,13 @@ function cors(request){
 }
 function json(request,body,status=200){return new Response(JSON.stringify(body),{status,headers:cors(request)});}
 function clean(value,max=160){return String(value??"").trim().slice(0,max);}
+function normalizeZone(value){return clean(value).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");}
+
+// Catálogo cerrado de zonas, aprobado por Julio 2026-12-03. La misma
+// lista vive en src/lib/zones.ts y en cloudflare/shinext-dispatch.js:
+// si cambia aquí, cambia en los tres sitios.
+const ZONES=["Centro","Norte","Sur","Oriente","Poniente","Ramos Arizpe","Arteaga"];
+function isZone(value){return ZONES.some(zone=>normalizeZone(zone)===normalizeZone(value));}
 function b64bytes(input){const b=input.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-input.length%4)%4);return Uint8Array.from(atob(b),c=>c.charCodeAt(0));}
 
 let jwksCache=null,jwksExpires=0;
@@ -54,6 +61,10 @@ async function saveProfile(request,env,user){
   const body=await request.json();
   const uid=user.user_id||user.sub;
   const mode=body.serviceMode==="shinext_partner"?"shinext_partner":"independent";
+  const zone=clean(body.zone,120);
+  if(zone&&!isZone(zone)){
+    return json(request,{error:"Elige una zona válida."},400);
+  }
   const types=Array.isArray(body.serviceTypes)?body.serviceTypes.filter(value=>["home","airbnb","office","commerce","industrial","all"].includes(value)).slice(0,6):["all"];
   // lat/lon opcionales: solo se guardan si vienen válidos; si el prestador
   // los borra (null explícito) se limpian, si no vienen no se tocan.
@@ -74,7 +85,7 @@ async function saveProfile(request,env,user){
         service_types=excluded.service_types,
         active=1,
         updated_at=excluded.updated_at`)
-      .bind(uid,clean(body.displayName,120),clean(body.zone,120),mode,JSON.stringify(types),new Date().toISOString()).run();
+      .bind(uid,clean(body.displayName,120),zone,mode,JSON.stringify(types),new Date().toISOString()).run();
   }else{
     await env.DB.prepare(`INSERT INTO providers(uid,display_name,zone,service_mode,service_types,active,rating,weekly_load,updated_at,lat,lon)
       VALUES(?,?,?,?,?,1,5,0,?,?,?)
@@ -87,7 +98,7 @@ async function saveProfile(request,env,user){
         lat=excluded.lat,
         lon=excluded.lon,
         updated_at=excluded.updated_at`)
-      .bind(uid,clean(body.displayName,120),clean(body.zone,120),mode,JSON.stringify(types),new Date().toISOString(),lat,lon).run();
+      .bind(uid,clean(body.displayName,120),zone,mode,JSON.stringify(types),new Date().toISOString(),lat,lon).run();
   }
   return json(request,{ok:true,hasLocation:lat!=null});
 }

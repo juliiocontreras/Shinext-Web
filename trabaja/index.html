@@ -51,8 +51,17 @@
         <label>Teléfono
           <input name="phone" type="tel" autocomplete="tel" required maxlength="20" inputmode="tel">
         </label>
-        <label>Zona o colonia
-          <input name="zone" autocomplete="address-level3" required maxlength="120" placeholder="Ej. República, Centro, Mirasierra">
+        <label>Zona
+          <select name="zone" required>
+            <option value="" disabled selected>Elige tu zona</option>
+            <option>Centro</option>
+            <option>Norte</option>
+            <option>Sur</option>
+            <option>Oriente</option>
+            <option>Poniente</option>
+            <option>Ramos Arizpe</option>
+            <option>Arteaga</option>
+          </select>
         </label>
         <div class="apply-location">
           <button id="application-location-button" type="button">Usar mi ubicación</button>

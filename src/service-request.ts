@@ -85,7 +85,7 @@ if (preferredProviderUid) {
 }
 
 // Ubicación opcional del servicio: mejora la asignación por distancia real.
-// Si no se comparte, el dispatch usa la zona escrita como antes.
+// Si no se comparte, el dispatch usa la zona elegida de la lista.
 const locationButton = document.querySelector<HTMLButtonElement>(
   "#request-location-button",
 );
@@ -96,7 +96,7 @@ locationButton?.addEventListener("click", () => {
   if (!("geolocation" in navigator)) {
     if (locationStatus) {
       locationStatus.textContent =
-        "Tu navegador no permite compartir ubicación. Puedes seguir con tu zona escrita.";
+        "Tu navegador no permite compartir ubicación. Puedes seguir con tu zona de la lista.";
     }
     return;
   }
@@ -117,7 +117,7 @@ locationButton?.addEventListener("click", () => {
     () => {
       if (locationStatus) {
         locationStatus.textContent =
-          "No pudimos obtener tu ubicación. Puedes seguir con tu zona escrita.";
+          "No pudimos obtener tu ubicación. Puedes seguir con tu zona de la lista.";
       }
     },
     { timeout: 10000, maximumAge: 300000 },

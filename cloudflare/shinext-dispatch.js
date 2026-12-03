@@ -47,6 +47,12 @@ function cors(request){
 function json(request,body,status=200){return new Response(JSON.stringify(body),{status,headers:cors(request)});}
 function clean(value,max=160){return String(value??"").trim().slice(0,max);}
 function normalize(value){return clean(value).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");}
+
+// Catálogo cerrado de zonas, aprobado por Julio 2026-12-03. La misma
+// lista vive en src/lib/zones.ts y en cloudflare/shinext-provider.js:
+// si cambia aquí, cambia en los tres sitios.
+const ZONES=["Centro","Norte","Sur","Oriente","Poniente","Ramos Arizpe","Arteaga"];
+function isZone(value){return ZONES.some(zone=>normalize(zone)===normalize(value));}
 function phone(value){return String(value??"").replace(/\D/g,"").slice(-10);}
 function weekdayFromDate(value){const d=new Date(value+"T12:00:00");return Number.isNaN(d.getTime())?-1:d.getDay();}
 function roundPrice(value){return Math.max(0,Math.round(Number(value||0)/20)*20);}
@@ -209,6 +215,9 @@ async function createLead(request,env){
   };
   const preferredProviderUid=clean(body.preferredProviderUid,160);
 
+  if(!isZone(payload.zone)){
+    return json(request,{error:"Elige una zona válida."},400);
+  }
   if(!validService(payload)||!payload.zone||!payload.requestedDate||!payload.timeWindow||!payload.clientName||payload.clientPhone.length<10){
     return json(request,{error:"Completa los datos requeridos."},400);
   }
@@ -265,8 +274,12 @@ async function listProviders(request,env){
     providers=providers.filter(p=>p.serviceTypes.includes(service)||p.serviceTypes.includes("all"));
   }
   if(zone){
-    const needle=normalize(zone);
-    providers=providers.filter(p=>normalize(p.zone).includes(needle)||needle.includes(normalize(p.zone)));
+    // Catálogo cerrado: una zona fuera de lista no casa con ningún perfil.
+    if(!isZone(zone)){providers=[];}
+    else{
+      const needle=normalize(zone);
+      providers=providers.filter(p=>normalize(p.zone)===needle);
+    }
   }
   if(hasCoords){
     providers.sort((a,b)=>{

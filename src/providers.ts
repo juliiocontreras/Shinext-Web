@@ -150,7 +150,11 @@ if (serviceField instanceof HTMLSelectElement && initial.get("service")) {
   serviceField.value = initial.get("service") ?? "";
 }
 const zoneField = form?.elements.namedItem("zone");
-if (zoneField instanceof HTMLInputElement && initial.get("zone")) {
+if (
+  (zoneField instanceof HTMLInputElement ||
+    zoneField instanceof HTMLSelectElement) &&
+  initial.get("zone")
+) {
   zoneField.value = initial.get("zone") ?? "";
 }
 
