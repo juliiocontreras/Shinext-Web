@@ -16,3 +16,4 @@
 
 
 .provider-decision-card{display:grid;gap:14px;margin-top:20px;padding:16px;border:1px solid #c9d8ea;border-radius:16px;background:#fff}.provider-decision-card small,.provider-decision-card span{display:block;color:var(--muted)}.provider-decision-card strong{display:block;margin:3px 0;font-size:18px}.provider-decision-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}.provider-decision-actions button{min-height:48px;border:0;border-radius:12px;background:var(--navy);color:#fff;font-weight:900}.provider-decision-actions .secondary{background:#fff;color:var(--navy);border:1px solid #b9cbe4}@media(max-width:480px){.provider-decision-actions{grid-template-columns:1fr}}
+h1,h2{font-family:"Archivo",Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-weight:800;letter-spacing:-.02em}.tracking-shell{padding:40px 0}.tracking-intro h1{font-size:clamp(2rem,8vw,2.9rem);line-height:1.02}
