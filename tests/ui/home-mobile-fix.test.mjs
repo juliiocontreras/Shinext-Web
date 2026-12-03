@@ -65,5 +65,5 @@ test("la barra inferior se oculta al bajar y el contenido libra su altura", () =
   assert.match(appTs, /mobile-actions--hidden/);
   assert.match(appTs, /scrollingDown/);
   assert.match(styles, /body\{[^}]*padding-bottom:110px/);
-  assert.match(styles, /\.footer\{background:#03163d;color:#fff;padding:26px 20px 120px\}/);
+  assert.match(styles, /\.footer\{background:#03163d;color:#fff;padding:20px 20px 16px\}/);
 });
