@@ -23,7 +23,14 @@ import { initializeApp, type FirebaseApp } from "firebase/app";
 import {
   connectAuthEmulator,
   getAuth,
+  GoogleAuthProvider,
+  linkWithPopup,
+  sendPasswordResetEmail,
+  signInWithPopup,
+  unlink,
   type Auth,
+  type User,
+  type UserCredential,
 } from "firebase/auth";
 import {
   connectFirestoreEmulator,
@@ -155,4 +162,50 @@ export function getFirebase(): Promise<FirebaseServices> {
     });
   }
   return servicesPromise;
+}
+
+// ---------------------------------------------------------------------------
+// Acceso con Google y recuperación de contraseña.
+// ---------------------------------------------------------------------------
+// OJO — el proveedor de Google tiene que estar habilitado en la consola de
+// Firebase (Authentication → Sign-in method → Google) y shinext.site en
+// Dominios autorizados; si no, signInWithPopup rechaza con
+// auth/operation-not-allowed y el login lo explica en pantalla. Verificado
+// 2026-12-03: Authentication NO estaba configurado en shinex-e0c1f
+// (auth/configuration-not-found), así que ningún login funcionaba; la
+// consola es un paso del dueño del proyecto, no del código.
+
+const googleProvider = new GoogleAuthProvider();
+// Pide elegir cuenta cada vez: evita entrar con la cuenta de Google
+// equivocada cuando el navegador ya tiene una sesión.
+googleProvider.setCustomParameters({ prompt: "select_account" });
+
+/** Entra con Google (ventana emergente). No crea el rol: el login valida el rol después. */
+export function signInWithGoogle(auth: Auth): Promise<UserCredential> {
+  return signInWithPopup(auth, googleProvider);
+}
+
+/** ¿Esta cuenta ya tiene Google vinculado? */
+export function isGoogleLinked(user: User): boolean {
+  return user.providerData.some((info) => info.providerId === "google.com");
+}
+
+/**
+ * Vincula Google a la cuenta en sesión (mismo uid, mismo rol): es lo que
+ * hace que el botón de Google funcione después para un trabajador aprobado,
+ * cuya cuenta nació con correo/contraseña en approveWorker. Sin vincular,
+ * Google crea un usuario nuevo sin rol y el login lo rechaza.
+ */
+export function linkGoogleAccount(user: User): Promise<UserCredential> {
+  return linkWithPopup(user, googleProvider);
+}
+
+/** Desvincula Google de la cuenta en sesión. */
+export function unlinkGoogleAccount(user: User): Promise<User> {
+  return unlink(user, "google.com");
+}
+
+/** Envía el correo para restablecer la contraseña a esa dirección. */
+export function sendPasswordReset(auth: Auth, email: string): Promise<void> {
+  return sendPasswordResetEmail(auth, email);
 }

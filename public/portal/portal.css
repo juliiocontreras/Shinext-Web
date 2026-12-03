@@ -273,6 +273,18 @@ button { cursor: pointer; }
 .login-help { font-size: 13px; margin-top: 18px; }
 .portal-secondary-link { color: var(--blue); font-weight: 800; font-size: 14px; }
 
+/* Acceso con Google: el botón va centrado en la tarjeta de login. */
+.login-divider { display: flex; align-items: center; gap: 12px; margin: 20px 0 0; color: var(--muted); font-size: 13px; font-weight: 800; }
+.login-divider::before, .login-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.login-divider span { flex: none; }
+.login-google { display: flex; justify-content: center; margin-top: 16px; }
+.google-button { display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px; border: 1px solid #cad5e2; border-radius: 13px; background: white; color: var(--ink); font-weight: 800; font-size: 15px; cursor: pointer; }
+.google-button:hover { background: #f8fafc; }
+.google-button:disabled { opacity: .55; cursor: wait; }
+.forgot-link { display: block; margin: 16px auto 0; border: 0; background: none; color: var(--blue); font-weight: 800; font-size: 14px; cursor: pointer; padding: 6px; }
+.portal-button.secondary { color: var(--navy); background: white; border: 1px solid #cad5e2; }
+.google-link-card p { margin: 0 0 14px; }
+
 @media (min-width: 650px) {
   .portal-main { padding-top: 30px; }
   .priority-grid { grid-template-columns: 1.6fr .8fr .8fr; }

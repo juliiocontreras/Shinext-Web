@@ -17,9 +17,11 @@ import {
 import { collection, doc, getDoc, getDocs } from "firebase/firestore";
 import {
   getFirebase,
+  sendPasswordReset,
+  signInWithGoogle,
   type FirebaseServices,
 } from "../lib/firebase-client";
-import { errorMessage } from "../lib/format";
+import { errorMessage, humanizeAuthError } from "../lib/format";
 import type { CrmView } from "./modules/view";
 import { accountingView } from "./modules/accounting.ts";
 import { contentView } from "./modules/content.ts";
@@ -245,6 +247,91 @@ async function initLogin(): Promise<void> {
       }
       setStatus(msg, errorMessage(error, "No pudimos iniciar sesión."), "error");
       if (btn) btn.disabled = false;
+    }
+  });
+
+  // Entrar con Google (botón centrado bajo el formulario). La cuenta de
+  // Google tiene que ser la del colaborador: si no tiene rol en el CRM,
+  // se cierra la sesión y se explica.
+  const googleBtn = document.querySelector<HTMLButtonElement>("#crm-google-button");
+  googleBtn?.addEventListener("click", async () => {
+    if (!services) {
+      try {
+        services = await getFirebase();
+      } catch (error) {
+        setStatus(
+          msg,
+          humanizeAuthError(error) ??
+            errorMessage(error, "Firebase no está configurado en este despliegue."),
+          "error",
+        );
+        return;
+      }
+    }
+    const current = services;
+    setStatus(msg, "Abriendo Google…");
+    if (googleBtn) googleBtn.disabled = true;
+    try {
+      const cred = await signInWithGoogle(current.auth);
+      await getCollaborator(cred.user, current);
+      location.replace("/crm/");
+    } catch (error) {
+      try {
+        await signOut(current.auth);
+      } catch {
+        // La sesión ya estaba cerrada o no pudo cerrarse.
+      }
+      const authMessage = humanizeAuthError(error);
+      if (authMessage) {
+        setStatus(msg, authMessage, "error");
+      } else {
+        const base =
+          error instanceof Error ? error.message : "No pudimos entrar con Google.";
+        setStatus(
+          msg,
+          `${base} Entra con tu correo y contraseña; tu cuenta de Google debe estar vinculada a tu cuenta del CRM.`,
+          "error",
+        );
+      }
+      if (googleBtn) googleBtn.disabled = false;
+    }
+  });
+
+  // Recuperar contraseña: usa el correo escrito en el formulario.
+  const forgotBtn = document.querySelector<HTMLButtonElement>("#crm-forgot-button");
+  forgotBtn?.addEventListener("click", async () => {
+    const email = String(new FormData(form).get("email") ?? "").trim().toLowerCase();
+    if (!email) {
+      setStatus(msg, "Escribe tu correo arriba y toca el enlace de nuevo.", "error");
+      return;
+    }
+    if (!services) {
+      try {
+        services = await getFirebase();
+      } catch (error) {
+        setStatus(
+          msg,
+          humanizeAuthError(error) ??
+            errorMessage(error, "Firebase no está configurado en este despliegue."),
+          "error",
+        );
+        return;
+      }
+    }
+    setStatus(msg, "Enviando el correo…");
+    try {
+      await sendPasswordReset(services.auth, email);
+      setStatus(
+        msg,
+        "Te enviamos un correo para restablecer tu contraseña. Revisa tu bandeja y spam.",
+        "success",
+      );
+    } catch (error) {
+      setStatus(
+        msg,
+        humanizeAuthError(error) ?? errorMessage(error, "No pudimos enviar el correo."),
+        "error",
+      );
     }
   });
 }

@@ -45,6 +45,11 @@ import {
 import {
   firebaseCapabilities,
   getFirebase,
+  isGoogleLinked,
+  linkGoogleAccount,
+  sendPasswordReset,
+  signInWithGoogle,
+  unlinkGoogleAccount,
   type FirebaseServices,
 } from "../lib/firebase-client";
 import {
@@ -52,6 +57,7 @@ import {
   errorMessage,
   escapeHtml,
   formatDateTime as formatDate,
+  humanizeAuthError,
   money as formatMoney,
 } from "../lib/format";
 import type {
@@ -222,6 +228,9 @@ function humanizeError(error: unknown): string {
     return "Firebase no está configurado en este despliegue. El Portal necesita la configuración pública de Firebase.";
   }
   const code = errorCode(error);
+  // Errores de Firebase Auth: mensaje legible compartido con el CRM.
+  const authMessage = humanizeAuthError(error);
+  if (authMessage) return authMessage;
   if (
     code.includes("invalid-credential") ||
     code.includes("wrong-password") ||
@@ -336,6 +345,65 @@ async function initLogin(): Promise<void> {
       }
       setStatus(status, humanizeError(error), "error");
       if (button) button.disabled = false;
+    }
+  });
+
+  // Entrar con Google (botón centrado bajo el formulario). La cuenta de
+  // Google tiene que ser la del trabajador aprobado: si no tiene el rol,
+  // se cierra la sesión y se explica cómo vincularla desde el portal.
+  const googleButton = document.querySelector<HTMLButtonElement>("#worker-google-button");
+  googleButton?.addEventListener("click", async () => {
+    setStatus(status, "Abriendo Google…");
+    if (googleButton) googleButton.disabled = true;
+    try {
+      const credential = await signInWithGoogle(auth);
+      await getApprovedWorker(credential.user, db);
+      setStatus(status, "Acceso correcto. Abriendo tu portal…", "success");
+      window.location.replace("/portal/");
+    } catch (error) {
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignorado: el cierre de sesión es best-effort tras un login fallido.
+      }
+      const authMessage = humanizeAuthError(error);
+      if (authMessage) {
+        setStatus(status, authMessage, "error");
+      } else {
+        const base =
+          error instanceof Error ? error.message : "No pudimos entrar con Google.";
+        setStatus(
+          status,
+          `${base} Entra con tu correo y contraseña y vincula Google desde tu portal.`,
+          "error",
+        );
+      }
+      if (googleButton) googleButton.disabled = false;
+    }
+  });
+
+  // Recuperar contraseña: usa el correo escrito en el formulario.
+  const forgotButton = document.querySelector<HTMLButtonElement>("#worker-forgot-button");
+  forgotButton?.addEventListener("click", async () => {
+    const email = String(
+      form?.querySelector<HTMLInputElement>('input[name="email"]')?.value ?? "",
+    )
+      .trim()
+      .toLowerCase();
+    if (!email) {
+      setStatus(status, "Escribe tu correo arriba y toca el enlace de nuevo.", "error");
+      return;
+    }
+    setStatus(status, "Enviando el correo…");
+    try {
+      await sendPasswordReset(auth, email);
+      setStatus(
+        status,
+        "Te enviamos un correo para restablecer tu contraseña. Revisa tu bandeja y spam.",
+        "success",
+      );
+    } catch (error) {
+      setStatus(status, humanizeError(error), "error");
     }
   });
 }
@@ -1145,6 +1213,50 @@ async function saveProviderAvailability(event: Event): Promise<void> {
 // Portal: arranque.
 // ---------------------------------------------------------------------------
 
+// Vincular / desvincular Google en el portal (tarjeta "Acceso con Google"
+// en la vista de inicio). Sin esto el botón de Google del login no sirve:
+// la cuenta del trabajador nació con correo/contraseña y Google crearía
+// otro usuario sin rol.
+function initGoogleLink(auth: Auth): void {
+  const button = document.querySelector<HTMLButtonElement>("#google-link-button");
+  const status = document.querySelector<HTMLElement>("#google-link-status");
+  if (!button || !status) return;
+
+  const render = (): void => {
+    const user = auth.currentUser;
+    if (!user) return;
+    const linked = isGoogleLinked(user);
+    button.textContent = linked ? "Desvincular Google" : "Vincular Google";
+    status.textContent = linked
+      ? "Google vinculado. Ya puedes entrar con el botón de Google."
+      : "Aún no vinculado. Vincúlalo para entrar después con el botón de Google.";
+  };
+  render();
+  onAuthStateChanged(auth, render);
+
+  button.addEventListener("click", async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    button.disabled = true;
+    try {
+      if (isGoogleLinked(user)) {
+        await unlinkGoogleAccount(user);
+        status.textContent =
+          "Google desvinculado. Ya no podrás entrar con Google hasta volver a vincularlo.";
+      } else {
+        await linkGoogleAccount(user);
+        status.textContent = "Google vinculado. Ya puedes entrar con el botón de Google.";
+      }
+      render();
+    } catch (error) {
+      status.textContent =
+        humanizeAuthError(error) ?? "No pudimos vincular Google. Inténtalo de nuevo.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
 async function initPortal(): Promise<void> {
   const loading = document.querySelector<HTMLElement>("#portal-loading");
   const app = document.querySelector<HTMLElement>("#portal-app");
@@ -1192,6 +1304,8 @@ async function initPortal(): Promise<void> {
     await signOut(auth);
     window.location.replace("/portal/login.html");
   });
+
+  initGoogleLink(auth);
 
   document.querySelectorAll<HTMLElement>("[data-nav-view]").forEach((button) => {
     button.addEventListener("click", () => setView(button.dataset.navView));
