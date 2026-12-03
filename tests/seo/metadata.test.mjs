@@ -8,6 +8,8 @@ const OG_IMAGE = `${PRODUCTION_ORIGIN}/brand/shinext-og.png`;
 // Todas las rutas publicas indexables del sitio.
 const publicPages = [
   ["../../index.html", "/"],
+  ["../../proveedores/index.html", "/proveedores/"],
+  ["../../solicitar/index.html", "/solicitar/"],
   ["../../trabaja/index.html", "/trabaja/"],
   ["../../blog/index.html", "/blog/"],
   ["../../blog/limpieza-profunda-vs-mantenimiento/index.html", "/blog/limpieza-profunda-vs-mantenimiento/"],
@@ -17,19 +19,8 @@ const publicPages = [
 
 const articles = publicPages.filter(([, path]) => path.startsWith("/blog/") && path !== "/blog/");
 
-// El sitemap también lista /proveedores/ y /solicitar/: son páginas
-// públicas, pero (a diferencia de las de publicPages) aún no llevan
-// canonical/og absolutos, así que no entran en los checks de metadata.
-const sitemapPaths = [
-  "/",
-  "/proveedores/",
-  "/solicitar/",
-  "/trabaja/",
-  "/blog/",
-  "/blog/limpieza-profunda-vs-mantenimiento/",
-  "/blog/checklist-limpieza-airbnb-saltillo/",
-  "/blog/limpieza-de-oficinas-en-saltillo/",
-];
+// El sitemap lista exactamente las páginas de publicPages, en el mismo orden.
+const sitemapPaths = publicPages.map(([, path]) => path);
 
 for (const [rel, path] of publicPages) {
   test(`${rel} uses absolute production canonical and social metadata`, async () => {
