@@ -6,7 +6,6 @@
 // Workers Cloudflare y NO depende de Firebase: si Firebase no está
 // configurado en Pages, getFirebase() rechaza y se sigue con el fallback
 // local sin romper la página.
-import { collection, getDocs, query, where } from "firebase/firestore";
 import { getFirebase } from "./lib/firebase-client";
 import { escapeHtml } from "./lib/format";
 import type { Banner } from "./lib/types";
@@ -182,6 +181,7 @@ async function loadManagedBanners(): Promise<void> {
     // En Cloudflare Pages /__/firebase/init.json no existe y getFirebase()
     // rechaza: se conserva el fallback local y la página sigue intacta.
     const { db } = await getFirebase();
+    const { collection, getDocs, query, where } = await import("firebase/firestore/lite");
     const snapshot = await getDocs(
       query(
         collection(db, "bannerCampaigns"),

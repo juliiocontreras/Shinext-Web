@@ -21,6 +21,42 @@ const pages: Record<string, string> = {
   blogOffice: "blog/limpieza-de-oficinas-en-saltillo/index.html",
 };
 
+const firebaseChunkPackages: ReadonlyArray<[string, string]> = [
+  ["/node_modules/firebase/firestore/", "firebase-firestore"],
+  ["/node_modules/@firebase/firestore/", "firebase-firestore"],
+  ["/node_modules/@firebase/firestore-compat/", "firebase-firestore"],
+  ["/node_modules/@firebase/webchannel-wrapper/", "firebase-firestore"],
+  ["/node_modules/firebase/auth/", "firebase-auth"],
+  ["/node_modules/@firebase/auth/", "firebase-auth"],
+  ["/node_modules/@firebase/auth-compat/", "firebase-auth"],
+  ["/node_modules/firebase/functions/", "firebase-functions"],
+  ["/node_modules/@firebase/functions/", "firebase-functions"],
+  ["/node_modules/@firebase/functions-compat/", "firebase-functions"],
+  ["/node_modules/firebase/storage/", "firebase-storage"],
+  ["/node_modules/@firebase/storage/", "firebase-storage"],
+  ["/node_modules/@firebase/storage-compat/", "firebase-storage"],
+  ["/node_modules/firebase/database/", "firebase-database"],
+  ["/node_modules/@firebase/database/", "firebase-database"],
+  ["/node_modules/@firebase/database-compat/", "firebase-database"],
+  ["/node_modules/firebase/app/", "firebase-core"],
+  ["/node_modules/@firebase/app/", "firebase-core"],
+  ["/node_modules/@firebase/app-compat/", "firebase-core"],
+  ["/node_modules/@firebase/app-types/", "firebase-core"],
+  ["/node_modules/@firebase/component/", "firebase-core"],
+  ["/node_modules/@firebase/installations/", "firebase-core"],
+  ["/node_modules/@firebase/installations-compat/", "firebase-core"],
+  ["/node_modules/@firebase/logger/", "firebase-core"],
+  ["/node_modules/@firebase/util/", "firebase-core"],
+];
+
+function firebaseManualChunks(id: string): string | undefined {
+  const normalizedId = id.replaceAll("\\", "/");
+  if (!normalizedId.includes("/node_modules/")) return undefined;
+  return firebaseChunkPackages.find(([packagePath]) =>
+    normalizedId.includes(packagePath),
+  )?.[1];
+}
+
 export default defineConfig({
   publicDir: "public",
   build: {
@@ -28,6 +64,7 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: false,
     rollupOptions: {
+      output: { manualChunks: firebaseManualChunks },
       input: Object.fromEntries(
         Object.entries(pages).map(([name, file]) => [
           name,

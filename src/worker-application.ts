@@ -20,7 +20,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
-} from "firebase/firestore";
+} from "firebase/firestore/lite";
 import { ref, uploadBytes, type FirebaseStorage } from "firebase/storage";
 import { firebaseCapabilities, getFirebase } from "./lib/firebase-client";
 import { errorMessage } from "./lib/format";

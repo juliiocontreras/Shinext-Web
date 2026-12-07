@@ -10,7 +10,7 @@ import {
   doc,
   getDocs,
   serverTimestamp,
-} from "firebase/firestore";
+} from "firebase/firestore/lite";
 import { getFirebase } from "../../lib/firebase-client";
 import { errorMessage, escapeHtml } from "../../lib/format";
 import type { CrmRecord, CrmView } from "./view";

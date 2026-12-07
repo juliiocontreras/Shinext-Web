@@ -6,7 +6,7 @@
 // desactivadas: las acciones de guardar se rechazan con un mensaje claro
 // en vez de fallar en silencio (ver sparkSafeCallable).
 import { httpsCallable } from "firebase/functions";
-import { collection, getDocs } from "firebase/firestore";
+import { collection, getDocs } from "firebase/firestore/lite";
 import { firebaseCapabilities, getFirebase } from "../../lib/firebase-client";
 import { errorMessage, escapeHtml } from "../../lib/format";
 import type { CrmView } from "./view";

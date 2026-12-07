@@ -33,7 +33,7 @@ import {
   serverTimestamp,
   where,
   type Firestore,
-} from "firebase/firestore";
+} from "firebase/firestore/lite";
 import {
   httpsCallable,
   type Functions,

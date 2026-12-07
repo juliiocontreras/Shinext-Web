@@ -14,7 +14,7 @@ import {
   signOut,
   type User,
 } from "firebase/auth";
-import { collection, doc, getDoc, getDocs } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs } from "firebase/firestore/lite";
 import {
   getFirebase,
   sendPasswordReset,

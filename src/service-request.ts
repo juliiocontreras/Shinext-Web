@@ -9,7 +9,7 @@
 // usa getFirebase() perezoso: sin Firebase en Pages, el dispatch por
 // Workers sigue funcionando y la solicitud se registra igual.
 import { signInAnonymously } from "firebase/auth";
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+import { addDoc, collection, serverTimestamp } from "firebase/firestore/lite";
 import { getFirebase } from "./lib/firebase-client";
 import { errorMessage, localTodayISO, money, normalizePhone, readJson } from "./lib/format";
 import type {

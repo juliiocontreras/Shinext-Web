@@ -5,7 +5,6 @@
 // mediaEmbeds). Es contenido best-effort: si Firebase no está configurado
 // en Cloudflare Pages, getFirebase() rechaza y el artículo estático sigue
 // completo y usable (el catch del entry point lo absorbe).
-import { collection, getDocs, query, where } from "firebase/firestore";
 import { getFirebase } from "./lib/firebase-client";
 import { dateFrom } from "./lib/format";
 import type { MediaEmbed } from "./lib/types";
@@ -16,6 +15,7 @@ void loadManagedArticleMedia().catch(() => {
 
 async function loadManagedArticleMedia(): Promise<void> {
   const { db } = await getFirebase();
+  const { collection, getDocs, query, where } = await import("firebase/firestore/lite");
   const slug = location.pathname.replace(/^\/blog\//, "").replace(/\/$/, "");
 
   if (!slug) return;

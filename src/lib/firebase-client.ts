@@ -19,34 +19,11 @@
 // VITE_FIREBASE_STORAGE_BUCKET y VITE_FIREBASE_APP_ID, o servir
 // /__/firebase/init.json. La apiKey web de Firebase es pública por diseño;
 // lo que NUNCA va en el frontend son llaves de servicio o secretos.
-import { initializeApp, type FirebaseApp } from "firebase/app";
-import {
-  connectAuthEmulator,
-  getAuth,
-  GoogleAuthProvider,
-  linkWithPopup,
-  sendPasswordResetEmail,
-  signInWithPopup,
-  unlink,
-  type Auth,
-  type User,
-  type UserCredential,
-} from "firebase/auth";
-import {
-  connectFirestoreEmulator,
-  getFirestore,
-  type Firestore,
-} from "firebase/firestore";
-import {
-  connectFunctionsEmulator,
-  getFunctions,
-  type Functions,
-} from "firebase/functions";
-import {
-  connectStorageEmulator,
-  getStorage,
-  type FirebaseStorage,
-} from "firebase/storage";
+import type { FirebaseApp } from "firebase/app";
+import type { Auth, GoogleAuthProvider, User, UserCredential } from "firebase/auth";
+import type { Firestore } from "firebase/firestore/lite";
+import type { Functions } from "firebase/functions";
+import type { FirebaseStorage } from "firebase/storage";
 import type { FirebaseConfig } from "./types";
 
 export class FirebaseUnavailableError extends Error {
@@ -142,16 +119,24 @@ export function getFirebase(): Promise<FirebaseServices> {
   if (!servicesPromise) {
     servicesPromise = (async (): Promise<FirebaseServices> => {
       const firebaseConfig = await loadFirebaseConfig();
-      const app = initializeApp(firebaseConfig);
-      const auth = getAuth(app);
-      const db = getFirestore(app);
-      const storage = getStorage(app);
-      const functions = getFunctions(app, "us-central1");
+      const [appSdk, authSdk, firestoreSdk, functionsSdk, storageSdk] =
+        await Promise.all([
+          import("firebase/app"),
+          import("firebase/auth"),
+          import("firebase/firestore/lite"),
+          import("firebase/functions"),
+          import("firebase/storage"),
+        ]);
+      const app = appSdk.initializeApp(firebaseConfig);
+      const auth = authSdk.getAuth(app);
+      const db = firestoreSdk.getFirestore(app);
+      const storage = storageSdk.getStorage(app);
+      const functions = functionsSdk.getFunctions(app, "us-central1");
       if (isLocal && !window.__SHINEXT_FIREBASE_EMULATORS_CONNECTED__) {
-        connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
-        connectFirestoreEmulator(db, "127.0.0.1", 8080);
-        connectFunctionsEmulator(functions, "127.0.0.1", 5001);
-        connectStorageEmulator(storage, "127.0.0.1", 9199);
+        authSdk.connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+        firestoreSdk.connectFirestoreEmulator(db, "127.0.0.1", 8080);
+        functionsSdk.connectFunctionsEmulator(functions, "127.0.0.1", 5001);
+        storageSdk.connectStorageEmulator(storage, "127.0.0.1", 9199);
         window.__SHINEXT_FIREBASE_EMULATORS_CONNECTED__ = true;
       }
       return { app, auth, db, storage, functions };
@@ -175,14 +160,26 @@ export function getFirebase(): Promise<FirebaseServices> {
 // (auth/configuration-not-found), así que ningún login funcionaba; la
 // consola es un paso del dueño del proyecto, no del código.
 
-const googleProvider = new GoogleAuthProvider();
-// Pide elegir cuenta cada vez: evita entrar con la cuenta de Google
-// equivocada cuando el navegador ya tiene una sesión.
-googleProvider.setCustomParameters({ prompt: "select_account" });
+let googleProvider: GoogleAuthProvider | null = null;
+
+async function loadGoogleAuth(): Promise<{
+  sdk: typeof import("firebase/auth");
+  provider: GoogleAuthProvider;
+}> {
+  const sdk = await import("firebase/auth");
+  if (!googleProvider) {
+    googleProvider = new sdk.GoogleAuthProvider();
+    // Pide elegir cuenta cada vez, incluso si ya hay una sesión en el navegador.
+    googleProvider.setCustomParameters({ prompt: "select_account" });
+  }
+  return { sdk, provider: googleProvider };
+}
 
 /** Entra con Google (ventana emergente). No crea el rol: el login valida el rol después. */
 export function signInWithGoogle(auth: Auth): Promise<UserCredential> {
-  return signInWithPopup(auth, googleProvider);
+  return loadGoogleAuth().then(({ sdk, provider }) =>
+    sdk.signInWithPopup(auth, provider),
+  );
 }
 
 /** ¿Esta cuenta ya tiene Google vinculado? */
@@ -197,15 +194,19 @@ export function isGoogleLinked(user: User): boolean {
  * Google crea un usuario nuevo sin rol y el login lo rechaza.
  */
 export function linkGoogleAccount(user: User): Promise<UserCredential> {
-  return linkWithPopup(user, googleProvider);
+  return loadGoogleAuth().then(({ sdk, provider }) =>
+    sdk.linkWithPopup(user, provider),
+  );
 }
 
 /** Desvincula Google de la cuenta en sesión. */
 export function unlinkGoogleAccount(user: User): Promise<User> {
-  return unlink(user, "google.com");
+  return import("firebase/auth").then(({ unlink }) => unlink(user, "google.com"));
 }
 
 /** Envía el correo para restablecer la contraseña a esa dirección. */
 export function sendPasswordReset(auth: Auth, email: string): Promise<void> {
-  return sendPasswordResetEmail(auth, email);
+  return import("firebase/auth").then(({ sendPasswordResetEmail }) =>
+    sendPasswordResetEmail(auth, email),
+  );
 }
