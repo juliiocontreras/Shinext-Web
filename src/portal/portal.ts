@@ -242,13 +242,14 @@ function setStatus(element: HTMLElement | null | undefined, message: string, kin
 
 interface ProviderSummaryFull extends ProviderSummary {
   service_mode?: string;
+  service_types?: string[];
   zone?: string;
 }
 
 /**
  * Perfil del prestador en sesión: identidad de la cuenta propia
- * (shinext-auth) + zona/modo del Worker provider. El expediente completo
- * (Firestore workers/<uid>) se migra en la fase 3.
+ * (shinext-auth) + zona/modalidad/servicios del Worker provider, que
+ * Reclutamiento registró al aprobar su solicitud (fase 3).
  */
 async function getWorkerProfile(account: AuthAccount): Promise<WorkerProfile> {
   if (account.role !== "worker") {
@@ -262,6 +263,7 @@ async function getWorkerProfile(account: AuthAccount): Promise<WorkerProfile> {
     fullName: account.displayName || undefined,
     zone: summary.zone || undefined,
     serviceMode: asServiceMode(summary.service_mode),
+    serviceTypes: summary.service_types?.length ? summary.service_types : undefined,
     active: true,
     lat: summary.lat ?? undefined,
     lon: summary.lon ?? undefined,
@@ -368,7 +370,25 @@ function hydrateWorker(worker: WorkerProfile): void {
   const supplyGrid = document.querySelector<HTMLElement>(".supply-grid");
   if (supplyGrid) supplyGrid.hidden = !partner;
   if (name) name.textContent = String(worker.fullName || "bienvenido").split(" ")[0];
-  if (zone) zone.textContent = worker.zone ? `Zona registrada: ${worker.zone}` : "";
+  if (zone) {
+    const serviceLabels: Record<string, string> = {
+      home: "Casa y hogar",
+      airbnb: "Airbnb",
+      office: "Oficinas",
+      commerce: "Comercios",
+      industrial: "Industrial",
+      all: "Todos los servicios",
+    };
+    const services = (worker.serviceTypes ?? [])
+      .map((type) => serviceLabels[type] || type)
+      .join(", ");
+    zone.textContent = [
+      worker.zone ? `Zona registrada: ${worker.zone}` : "",
+      services ? `Servicios: ${services}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   if (modeBadge) {
     modeBadge.textContent = partner ? "Shinext Partner · 80%" : "Independiente · 85%";
   }

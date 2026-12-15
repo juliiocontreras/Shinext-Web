@@ -72,9 +72,9 @@ async function hasPermission(env,account,permission){
   }
   return granted.has(permission);
 }
-async function verifyPermission(request,env,permission){
+async function verifyPermission(request,env,permission,errorCode="forbidden_content"){
   const account=await verifySession(request,env);
-  if(!(await hasPermission(env,account,permission)))throw new Error("forbidden_content");
+  if(!(await hasPermission(env,account,permission)))throw new Error(errorCode);
   return account;
 }
 
@@ -345,6 +345,159 @@ async function updateMedia(request,env,account,id){
   return json(request,{ok:true,media:mediaRecord(row)});
 }
 
+// --- Reclutamiento (migración fuera de Firebase, fase 3) ---
+// Reemplaza la colección Firestore workerApplications, la Function
+// approveWorker y Storage. Lista/detalle/estado/documentos con permiso
+// review_applications; Aprobar con approve_applications. La cuenta y el
+// correo de bienvenida los crea shinext-auth (endpoint interno), que es
+// quien guarda la llave de Resend.
+const APPLICATION_STATUSES=["received","in_review","information_pending","approved","rejected"];
+
+function applicationRecord(a){
+  let documents=null;
+  try{documents=a.documents?JSON.parse(a.documents):null;}catch{}
+  const docView=(d)=>d?{name:d.name,contentType:d.contentType,size:d.size}:null;
+  return{id:a.id,fullName:a.full_name,email:a.email,phone:a.phone,zone:a.zone,
+    experience:a.experience,availability:a.availability,serviceMode:a.service_mode,
+    hasOwnSupplies:a.has_own_supplies===1,status:a.status,
+    documentsPending:a.documents_pending===1,
+    documents:documents?{identity:docView(documents.identity),
+      address:docView(documents.address),studies:docView(documents.studies)}:null,
+    reviewNotes:a.review_notes||"",hasLocation:a.lat!=null&&a.lon!=null,
+    accountId:a.account_id||null,approvedAt:a.approved_at||null,
+    createdAt:a.created_at,updatedAt:a.updated_at};
+}
+
+async function listApplications(request,env){
+  const url=new URL(request.url);
+  const status=String(url.searchParams.get("status")||"");
+  const rows=APPLICATION_STATUSES.includes(status)
+    ?await env.DB.prepare("SELECT * FROM worker_applications WHERE status=? ORDER BY created_at DESC LIMIT 200").bind(status).all()
+    :await env.DB.prepare("SELECT * FROM worker_applications ORDER BY created_at DESC LIMIT 200").all();
+  return json(request,{applications:(rows.results||[]).map(applicationRecord)});
+}
+
+async function getApplication(request,env,id){
+  const row=await env.DB.prepare("SELECT * FROM worker_applications WHERE id=?").bind(id).first();
+  if(!row)return json(request,{error:"Solicitud no encontrada."},404);
+  return json(request,{application:applicationRecord(row)});
+}
+
+async function updateApplication(request,env,account,id){
+  const current=await env.DB.prepare("SELECT * FROM worker_applications WHERE id=?").bind(id).first();
+  if(!current)return json(request,{error:"Solicitud no encontrada."},404);
+  const body=await request.json().catch(()=>({}));
+  const sets=[];const values=[];
+  if(body.status!==undefined){
+    const status=String(body.status||"");
+    if(!APPLICATION_STATUSES.includes(status))fail(400,"Estado no válido.");
+    if(status==="approved")fail(400,"Usa el botón Aprobar para aprobar la solicitud.");
+    if(current.status==="approved")fail(409,"La solicitud ya fue aprobada y no se puede cambiar.");
+    sets.push("status=?");values.push(status);
+  }
+  if(body.reviewNotes!==undefined){
+    sets.push("review_notes=?");values.push(String(body.reviewNotes||"").trim().slice(0,2000));
+  }
+  if(!sets.length)return json(request,{ok:true,application:applicationRecord(current)});
+  sets.push("reviewed_by=?","updated_at=?");
+  values.push(account.id,new Date().toISOString(),id);
+  await env.DB.prepare(`UPDATE worker_applications SET ${sets.join(",")} WHERE id=?`).bind(...values).run();
+  await writeAudit(env,account,"recruitment.application_updated","workerApplication",id,
+    {status:body.status||current.status});
+  const row=await env.DB.prepare("SELECT * FROM worker_applications WHERE id=?").bind(id).first();
+  return json(request,{ok:true,application:applicationRecord(row)});
+}
+
+// Documento privado: se sirve solo con sesión y permiso de revisión,
+// directo desde R2. La clave nunca viaja al navegador.
+async function downloadDocument(request,env,id,type){
+  if(!["identity","address","studies"].includes(type)){
+    return json(request,{error:"Documento no válido."},400);
+  }
+  const row=await env.DB.prepare("SELECT documents FROM worker_applications WHERE id=?").bind(id).first();
+  if(!row)return json(request,{error:"Solicitud no encontrada."},404);
+  let documents=null;
+  try{documents=row.documents?JSON.parse(row.documents):null;}catch{}
+  const ref=documents?.[type];
+  if(!ref?.key)return json(request,{error:"Ese documento no está en el expediente."},404);
+  if(!env.FILES)return json(request,{error:"El almacén de documentos no está disponible."},503);
+  const object=await env.FILES.get(ref.key);
+  if(!object)return json(request,{error:"Ese documento no está en el expediente."},404);
+  const headers=cors(request);
+  headers["Content-Type"]=ref.contentType||"application/octet-stream";
+  headers["Content-Disposition"]=`inline; filename="${String(ref.name||"documento").replace(/["\\]/g,"_")}"`;
+  headers["Cache-Control"]="private, no-store";
+  return new Response(object.body,{status:200,headers});
+}
+
+// Aprobar: mismas validaciones que la Function approveWorker original
+// (no rechazada, sin documentos pendientes, identidad + domicilio,
+// nombre/correo válidos, idempotente) y efectos en Cloudflare: cuenta
+// worker + correo de bienvenida (shinext-auth), registro en providers,
+// solicitud marcada y auditoría.
+async function approveApplication(request,env,account,id){
+  const app=await env.DB.prepare("SELECT * FROM worker_applications WHERE id=?").bind(id).first();
+  if(!app)return json(request,{error:"Solicitud no encontrada."},404);
+  if(app.status==="approved"){
+    return json(request,{ok:true,alreadyApproved:true,accountId:app.account_id||null});
+  }
+  if(app.status==="rejected"){
+    return json(request,{error:"La solicitud fue rechazada y no se puede aprobar."},409);
+  }
+  let documents=null;
+  try{documents=app.documents?JSON.parse(app.documents):null;}catch{}
+  if(app.documents_pending===1||!documents?.identity?.key||!documents?.address?.key){
+    return json(request,{error:"Faltan documentos obligatorios: identificación oficial y comprobante de domicilio."},400);
+  }
+  if(!String(app.full_name||"").trim()||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(app.email||""))){
+    return json(request,{error:"La solicitud no tiene nombre o correo válidos."},400);
+  }
+
+  const authBase=String(env.AUTH_API_URL||"https://shinext-auth.juliiocontreras.workers.dev").replace(/\/$/,"");
+  let authResult;
+  try{
+    const response=await fetch(`${authBase}/auth/internal/worker-account`,{
+      method:"POST",
+      headers:{"Content-Type":"application/json","X-Internal-Secret":env.AUTH_JWT_SECRET||""},
+      body:JSON.stringify({email:app.email,displayName:app.full_name}),
+    });
+    authResult=await response.json().catch(()=>null);
+    if(!response.ok||!authResult?.accountId){
+      return json(request,{error:authResult?.error||"No se pudo crear la cuenta del prestador."},
+        response.status===409?409:502);
+    }
+  }catch{
+    return json(request,{error:"No se pudo crear la cuenta del prestador. Inténtalo de nuevo."},502);
+  }
+
+  const now=new Date().toISOString();
+  const existingProvider=await env.DB.prepare(
+    "SELECT uid,service_types,lat,lon FROM providers WHERE uid=?").bind(authResult.accountId).first();
+  await env.DB.prepare(`INSERT INTO providers(uid,display_name,zone,service_mode,service_types,active,rating,weekly_load,updated_at,lat,lon)
+    VALUES(?,?,?,?,?,1,5,0,?,?,?)
+    ON CONFLICT(uid) DO UPDATE SET
+      display_name=excluded.display_name,
+      zone=excluded.zone,
+      service_mode=excluded.service_mode,
+      active=1,
+      lat=COALESCE(excluded.lat,providers.lat),
+      lon=COALESCE(excluded.lon,providers.lon),
+      updated_at=excluded.updated_at`)
+    .bind(authResult.accountId,app.full_name,app.zone,
+      app.service_mode==="shinext_partner"?"shinext_partner":"independent",
+      existingProvider?.service_types||'["all"]',now,
+      app.lat??null,app.lon??null).run();
+  await env.DB.prepare(`UPDATE worker_applications
+    SET status='approved',account_id=?,approved_by=?,approved_at=?,reviewed_by=?,updated_at=?
+    WHERE id=?`)
+    .bind(authResult.accountId,account.id,now,account.id,now,id).run();
+  await writeAudit(env,account,"recruitment.application_approved","workerApplication",id,
+    {accountId:authResult.accountId,existingAccount:authResult.existing===true,
+     emailSent:authResult.emailSent===true});
+  return json(request,{ok:true,alreadyApproved:false,accountId:authResult.accountId,
+    existingAccount:authResult.existing===true,emailSent:authResult.emailSent===true});
+}
+
 export default {
   async fetch(request,env){
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers:cors(request)});
@@ -363,6 +516,21 @@ export default {
         if(request.method==="PATCH"&&mediaMatch)return await updateMedia(request,env,account,mediaMatch[1]);
         return json(request,{error:"Not found"},404);
       }
+      if(url.pathname.startsWith("/applications")){
+        const approveMatch=url.pathname.match(/^\/applications\/([^/]+)\/approve$/);
+        if(request.method==="POST"&&approveMatch){
+          const account=await verifyPermission(request,env,"approve_applications","forbidden_recruitment");
+          return await approveApplication(request,env,account,approveMatch[1]);
+        }
+        const account=await verifyPermission(request,env,"review_applications","forbidden_recruitment");
+        if(request.method==="GET"&&url.pathname==="/applications")return await listApplications(request,env);
+        const docMatch=url.pathname.match(/^\/applications\/([^/]+)\/documents\/([^/]+)$/);
+        if(request.method==="GET"&&docMatch)return await downloadDocument(request,env,docMatch[1],docMatch[2]);
+        const idMatch=url.pathname.match(/^\/applications\/([^/]+)$/);
+        if(request.method==="GET"&&idMatch)return await getApplication(request,env,idMatch[1]);
+        if(request.method==="PATCH"&&idMatch)return await updateApplication(request,env,account,idMatch[1]);
+        return json(request,{error:"Not found"},404);
+      }
       await verifyStaff(request,env);
       if(request.method==="GET"&&url.pathname==="/leads")return await listLeads(request,env);
       const match=url.pathname.match(/^\/leads\/([^/]+)\/status$/);
@@ -374,6 +542,7 @@ export default {
       if(message==="unauthenticated")return json(request,{error:"Inicia sesión."},401);
       if(message==="forbidden")return json(request,{error:"No autorizado."},403);
       if(message==="forbidden_content")return json(request,{error:"No puedes administrar contenido."},403);
+      if(message==="forbidden_recruitment")return json(request,{error:"No puedes revisar solicitudes de prestadores."},403);
       if(error?.status)return json(request,{error:message},error.status);
       return json(request,{error:"No se pudo completar la operación."},500);
     }

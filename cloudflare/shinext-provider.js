@@ -124,11 +124,15 @@ async function saveAvailability(request,env,user){
 
 async function getProfileSummary(request,env,user){
   const uid=user.id;
-  const profile=await env.DB.prepare("SELECT rating,completed_services,service_mode,zone,lat,lon FROM providers WHERE uid=?").bind(uid).first();
+  const profile=await env.DB.prepare("SELECT display_name,rating,completed_services,service_mode,service_types,zone,lat,lon FROM providers WHERE uid=?").bind(uid).first();
+  let serviceTypes=[];
+  try{serviceTypes=JSON.parse(profile?.service_types||"[]");}catch{}
   return json(request,{
+    display_name:profile?.display_name||"",
     rating:Number(profile?.rating||0),
     completed_services:Number(profile?.completed_services||0),
     service_mode:profile?.service_mode||"independent",
+    service_types:Array.isArray(serviceTypes)?serviceTypes:[],
     zone:profile?.zone||"",
     lat:profile?.lat??null,
     lon:profile?.lon??null,

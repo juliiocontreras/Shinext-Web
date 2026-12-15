@@ -1,4 +1,4 @@
-const CACHE = 'shinext-shell-v21';
+const CACHE = 'shinext-shell-v22';
 // v21: contenido gestionado en Cloudflare (migración fase 2): banners y
 // videos del blog desde D1 vía dispatch, sin lecturas de Firestore.
 // v20: acceso propio en Cloudflare (migración fuera de Firebase, fase 1):

@@ -1,5 +1,6 @@
-// Aprobar en Reclutamiento: el botón crea la cuenta con approveWorker
-// y se cierra bien cuando Functions no está disponible (plan Spark).
+// Aprobar en Reclutamiento (fase 3 de la migración a Cloudflare): la
+// lista, el expediente y Aprobar viven en el Worker shinext-admin; ya no
+// hay puente Spark ni Cloud Function approveWorker.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -17,26 +18,30 @@ const css = await readFile(
   "utf8",
 );
 
-test("la aprobación se comparte por sparkSafeCallable y falla cerrada en Spark", () => {
-  assert.match(content, /export function sparkSafeCallable/);
-  assert.match(recruitment, /import \{ sparkSafeCallable \} from "\.\/content"/);
-  assert.match(recruitment, /sparkSafeCallable\("approveWorker"\)/);
-  assert.match(recruitment, /firebaseCapabilities\.functions/);
+test("reclutamiento lee y aprueba contra shinext-admin, sin Firebase", () => {
+  assert.match(recruitment, /shinext-admin/);
+  assert.match(recruitment, /authFetch/);
+  assert.match(recruitment, /\/applications/);
+  assert.match(recruitment, /\/approve/);
+  assert.doesNotMatch(recruitment, /sparkSafeCallable|approveWorker/);
+  assert.doesNotMatch(content, /sparkSafeCallable/);
 });
 
 test("cada solicitud abierta trae su botón Aprobar y las cerradas no", () => {
   assert.match(recruitment, /CLOSED_STATUSES = new Set\(\["approved", "rejected"\]\)/);
-  assert.match(recruitment, /CLOSED_STATUSES\.has\(status\)/);
+  assert.match(recruitment, /CLOSED_STATUSES\.has\(app\.status\)/);
   assert.match(recruitment, /data-approve-application="\$\{id\}"/);
   assert.match(recruitment, />Aprobar<\/button>/);
 });
 
-test("el panel avisa el estado real y muestra el resultado de aprobar", () => {
+test("el panel muestra el resultado de aprobar y el expediente con documentos", () => {
   assert.match(recruitment, /id="recruitment-status"/);
-  assert.match(recruitment, /Aprobación pendiente de activar/);
+  assert.match(recruitment, /Aprobación habilitada/);
+  assert.doesNotMatch(recruitment, /Aprobación pendiente de activar/);
   assert.match(recruitment, /Aprobando…/);
   assert.match(recruitment, /¿Olvidaste tu contraseña\?/);
-  assert.match(recruitment, /button\.remove\(\)/);
+  assert.match(recruitment, /data-document-type/);
+  assert.match(recruitment, /data-review-form/);
 });
 
 test("el botón de aprobar tiene estilo propio en el CRM", () => {

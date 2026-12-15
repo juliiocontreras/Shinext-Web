@@ -13,11 +13,11 @@ test("production defaults billing-backed Firebase capabilities off while emulato
   assert.match(client, /storage:\s*isLocal\s*\|\|/);
 });
 
-test("worker application accepts profile signup and defers documents when Storage is unavailable", () => {
-  assert.match(application, /firebaseCapabilities/);
-  assert.match(application, /firebaseCapabilities\.storage/);
-  assert.match(application, /documentos quedará pendiente|verificación documental/i);
-  assert.match(application, /input\[type="file"\]/);
+test("worker application sends documents to Cloudflare dispatch (fase 3)", () => {
+  assert.match(application, /shinext-dispatch/);
+  assert.match(application, /\/applications/);
+  assert.match(application, /identificación oficial/);
+  assert.doesNotMatch(application, /firebase/i);
 });
 
 test("portal callables fail closed when Functions are unavailable", () => {
@@ -26,13 +26,11 @@ test("portal callables fail closed when Functions are unavailable", () => {
   assert.match(portal, /modo gratuito|modo Spark/i);
 });
 
-test("CRM content runs on Cloudflare; Spark bridge remains only for recruitment", () => {
+test("CRM content runs on Cloudflare; Spark bridge is gone (fase 3)", () => {
   assert.match(content, /authFetch/);
   assert.match(content, /\/content\/banners/);
   assert.match(content, /\/content\/media/);
-  assert.doesNotMatch(content, /sparkSafeCallable\("save/);
+  assert.doesNotMatch(content, /sparkSafeCallable/);
   assert.doesNotMatch(content, /collection\(db, "(bannerCampaigns|mediaEmbeds)"\)/);
-  // sparkSafeCallable sigue exportado para approveWorker hasta la fase 3.
-  assert.match(content, /export function sparkSafeCallable/);
-  assert.match(content, /modo gratuito|modo Spark/i);
+  assert.doesNotMatch(content, /firebase/i);
 });

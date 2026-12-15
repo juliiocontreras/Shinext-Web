@@ -11,7 +11,8 @@ const purchasing=await readFile(new URL("../../src/crm/modules/purchasing.ts",im
 test("worker onboarding exposes both operating modes",()=>{
   assert.match(applicationHtml,/value="independent"/);
   assert.match(applicationHtml,/value="shinext_partner"/);
-  assert.match(applicationJs,/serviceMode/);
+  assert.match(applicationHtml,/name="serviceMode"/);
+  assert.match(applicationJs,/\/applications/);
 });
 
 test("portal surfaces provider mode and service supply checklist",()=>{

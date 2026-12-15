@@ -848,6 +848,64 @@ async function updateAccount(request, env, accountId) {
   return json(request, { account: await publicAccount(env, target) });
 }
 
+// Alta interna de cuenta worker para Aprobar (fase 3): la llama
+// shinext-admin servidor a servidor con el secreto compartido
+// AUTH_JWT_SECRET en X-Internal-Secret. Crea la cuenta con contraseña
+// aleatoria desconocida y manda el correo de bienvenida para fijarla.
+// Si el correo ya es de un prestador, devuelve esa cuenta sin duplicar
+// ni reenviar correo; si es de personal, rechaza con mensaje claro.
+async function internalWorkerAccount(request, env) {
+  const provided = request.headers.get("X-Internal-Secret") || "";
+  if (!env.AUTH_JWT_SECRET || !timingSafeEqual(provided, env.AUTH_JWT_SECRET)) {
+    throw new Error("unauthenticated");
+  }
+  const body = await readBody(request);
+  const email = normalizeEmail(body.email);
+  if (!isEmail(email)) return json(request, { error: "Escribe un correo válido." }, 400);
+  const existing = await env.DB.prepare(
+    "SELECT id,email,role,display_name,active FROM accounts WHERE email=?",
+  )
+    .bind(email)
+    .first();
+  if (existing) {
+    if (existing.role !== "worker") {
+      return json(
+        request,
+        { error: "Ese correo ya pertenece a una cuenta de personal de Shinext." },
+        409,
+      );
+    }
+    if (existing.active !== 1) {
+      return json(request, { error: "La cuenta de ese correo está desactivada." }, 409);
+    }
+    return json(request, { ok: true, accountId: existing.id, existing: true, emailSent: false });
+  }
+  const account = {
+    id: crypto.randomUUID(),
+    email,
+    role: "worker",
+    display_name: clean(body.displayName, 120),
+    active: 1,
+  };
+  await env.DB.prepare(
+    "INSERT INTO accounts(id,email,password_hash,role,display_name,active,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)",
+  )
+    .bind(
+      account.id,
+      account.email,
+      await hashPassword(randomToken(32)),
+      account.role,
+      account.display_name,
+      nowIso(),
+      nowIso(),
+    )
+    .run();
+  const token = await createPasswordToken(env, account.id, "welcome");
+  const emailSent = await sendPasswordEmail(env, account, token, "welcome");
+  await audit(env, "auth.worker_account_created", null, "account", account.id, { emailSent });
+  return json(request, { ok: true, accountId: account.id, existing: false, emailSent }, 201);
+}
+
 async function sendResetLink(request, env, accountId) {
   const actor = await requirePermission(env, request, "manage_users");
   const target = await env.DB.prepare(
@@ -878,6 +936,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/auth/reset") return await resetPassword(request, env);
       if (request.method === "GET" && url.pathname === "/auth/me") return await me(request, env);
       if (request.method === "POST" && url.pathname === "/auth/bootstrap") return await bootstrap(request, env);
+      if (request.method === "POST" && url.pathname === "/auth/internal/worker-account") return await internalWorkerAccount(request, env);
       if (request.method === "POST" && url.pathname === "/auth/accounts") return await createAccount(request, env);
       if (request.method === "GET" && url.pathname === "/auth/accounts") return await listAccounts(request, env);
       const accountMatch = url.pathname.match(/^\/auth\/accounts\/([^/]+)$/);

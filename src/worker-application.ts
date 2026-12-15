@@ -1,35 +1,17 @@
-// Shinext — registro de prestador (puerto TS de
-// assets/js/worker-application.js).
+// Shinext — registro de prestador.
 //
-// El expediente del prestador vive en Firebase: la solicitud se guarda en
-// Firestore (workerApplications) y los documentos en Storage. A diferencia
-// del cotizador y el seguimiento (Workers + D1, sin Firebase), este flujo
-// SÍ necesita Firebase: si getFirebase() rechaza en Cloudflare Pages, el
-// formulario muestra el error en vez de una pantalla en blanco y no se
-// envía nada a medias. La inicialización es perezosa (dentro del submit),
-// nunca en el top-level del módulo.
-//
-// En el plan Spark, Functions y Storage están desactivados en producción:
-// si firebaseCapabilities.storage es false, la sección de documentos se
-// oculta, los inputs de archivo se deshabilitan y el perfil se crea con
-// documentsPending: true para completar la verificación después.
-import { signInAnonymously, type Auth, type User } from "firebase/auth";
-import {
-  collection,
-  doc,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from "firebase/firestore";
-import { ref, uploadBytes, type FirebaseStorage } from "firebase/storage";
-import { firebaseCapabilities, getFirebase } from "./lib/firebase-client";
+// Fase 3 de la migración a Cloudflare (2026-12-15): la solicitud y
+// sus documentos van al Worker shinext-dispatch (POST /applications),
+// que valida en servidor y guarda los documentos en R2 privado. Ya no
+// hay sesión anónima ni documentos diferidos: identificación
+// y domicilio se piden desde el registro, como valida Aprobar.
 import { errorMessage } from "./lib/format";
-import type { ServiceMode, WorkerApplication, WorkerDocumentRef } from "./lib/types";
 
 const form = document.querySelector<HTMLFormElement>("#worker-application-form");
 const submit = document.querySelector<HTMLButtonElement>("#application-submit");
 const statusBox = document.querySelector<HTMLElement>("#application-status");
 
+const DISPATCH_API = "https://shinext-dispatch.juliiocontreras.workers.dev";
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(["application/pdf", "image/jpeg", "image/png"]);
 
@@ -38,21 +20,6 @@ function setStatus(message: string, kind = "info"): void {
   statusBox.textContent = message;
   statusBox.dataset.visible = "true";
   statusBox.dataset.kind = kind;
-}
-
-if (!firebaseCapabilities.storage) {
-  const documentsSection = document.querySelector<HTMLElement>("#documents-section");
-  if (documentsSection) documentsSection.hidden = true;
-  document.querySelectorAll<HTMLInputElement>('input[type="file"]').forEach((input) => {
-    input.required = false;
-    input.disabled = true;
-  });
-  setTimeout(() => {
-    setStatus(
-      "Puedes crear tu perfil ahora. La carga de documentos quedará pendiente para una etapa posterior de verificación.",
-      "info",
-    );
-  }, 0);
 }
 
 // Ubicación opcional del prestador: con ella, el dispatch lo asigna a
@@ -97,55 +64,17 @@ locationButton?.addEventListener("click", () => {
   );
 });
 
-function validateFile(file: File | null, required: boolean): void {
-  if (!file && required) {
-    throw new Error("Falta un documento obligatorio.");
+function validateFile(file: File | null, label: string, required: boolean): void {
+  if (!file || file.size === 0) {
+    if (required) throw new Error(`Falta tu ${label}.`);
+    return;
   }
-  if (!file) return;
   if (!ALLOWED_TYPES.has(file.type)) {
     throw new Error("Usa únicamente archivos PDF, JPG o PNG.");
   }
   if (file.size > MAX_FILE_BYTES) {
     throw new Error("Cada archivo debe pesar máximo 10 MB.");
   }
-}
-
-async function getApplicantUser(auth: Auth): Promise<User> {
-  if (auth.currentUser) return auth.currentUser;
-  const credential = await signInAnonymously(auth);
-  return credential.user;
-}
-
-async function uploadDocument(
-  storage: FirebaseStorage,
-  applicationId: string,
-  type: string,
-  file: File | null,
-  ownerUid: string,
-): Promise<WorkerDocumentRef | null> {
-  if (!file) return null;
-
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100);
-  const storageRef = ref(
-    storage,
-    `worker-applications/${applicationId}/${type}/${Date.now()}-${safeName}`,
-  );
-
-  await uploadBytes(storageRef, file, {
-    contentType: file.type,
-    customMetadata: {
-      ownerUid,
-      applicationId,
-      documentType: type,
-    },
-  });
-
-  return {
-    path: storageRef.fullPath,
-    name: file.name,
-    contentType: file.type,
-    size: file.size,
-  };
 }
 
 /** Archivo de un FormData (o null si el campo viene vacío o no es archivo). */
@@ -167,17 +96,11 @@ form?.addEventListener("submit", (event) => {
     }
 
     const data = new FormData(form);
-    const identityFile = formFile(data, "identityDocument");
-    const addressFile = formFile(data, "addressDocument");
-    const studiesRaw = formFile(data, "studiesDocument");
-    const studiesFile = studiesRaw?.size ? studiesRaw : null;
 
     try {
-      if (firebaseCapabilities.storage) {
-        validateFile(identityFile, true);
-        validateFile(addressFile, true);
-        validateFile(studiesFile, false);
-      }
+      validateFile(formFile(data, "identityDocument"), "identificación oficial", true);
+      validateFile(formFile(data, "addressDocument"), "comprobante de domicilio", true);
+      validateFile(formFile(data, "studiesDocument"), "comprobante de estudios", false);
 
       if (submit) {
         submit.disabled = true;
@@ -185,59 +108,24 @@ form?.addEventListener("submit", (event) => {
       }
       setStatus("Protegiendo tus documentos y preparando tu solicitud…");
 
-      // Firebase perezoso: si no está configurado en Pages, esto rechaza
-      // con FirebaseUnavailableError y se muestra el error sin enviar nada.
-      const { auth, db, storage } = await getFirebase();
-      const user = await getApplicantUser(auth);
-      const applicationRef = doc(collection(db, "workerApplications"));
-
-      const serviceMode = String(data.get("serviceMode") || "independent") as ServiceMode;
-      const baseApplication: WorkerApplication & {
-        createdAt: unknown;
-        updatedAt: unknown;
-      } = {
-        ownerUid: user.uid,
-        fullName: String(data.get("fullName") || "").trim(),
-        email: String(data.get("email") || "").trim().toLowerCase(),
-        phone: String(data.get("phone") || "").trim(),
-        zone: String(data.get("zone") || "").trim(),
-        experience: String(data.get("experience") || ""),
-        availability: String(data.get("availability") || ""),
-        serviceMode,
-        hasOwnSupplies: serviceMode === "independent",
-        status: "received",
-        documentsPending: true,
-        lat: data.get("lat") ? Number(data.get("lat")) : null,
-        lon: data.get("lon") ? Number(data.get("lon")) : null,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-
-      await setDoc(applicationRef, baseApplication);
-
-      if (firebaseCapabilities.storage) {
-        const [identity, address, studies] = await Promise.all([
-          uploadDocument(storage, applicationRef.id, "identity", identityFile, user.uid),
-          uploadDocument(storage, applicationRef.id, "address", addressFile, user.uid),
-          uploadDocument(storage, applicationRef.id, "studies", studiesFile, user.uid),
-        ]);
-
-        await updateDoc(applicationRef, {
-          documents: {
-            identity,
-            address,
-            studies,
-          },
-          documentsPending: false,
-          updatedAt: serverTimestamp(),
-        });
+      const response = await fetch(`${DISPATCH_API}/applications`, {
+        method: "POST",
+        body: data,
+      });
+      const result = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+      if (!response.ok || !result?.ok) {
+        throw new Error(
+          result?.error ||
+            "No pudimos completar el envío. Revisa tu conexión e inténtalo nuevamente.",
+        );
       }
 
       form.reset();
       setStatus(
-        firebaseCapabilities.storage
-          ? "Solicitud recibida. Reclutamiento Shinext revisará tu expediente y se pondrá en contacto contigo."
-          : "Perfil recibido. Reclutamiento Shinext revisará tus datos y te indicará cómo completar la verificación documental.",
+        "Solicitud recibida. Reclutamiento Shinext revisará tu expediente y se pondrá en contacto contigo.",
         "success",
       );
     } catch (error) {

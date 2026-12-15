@@ -593,6 +593,137 @@ async function listPublicMedia(request,env){
   return publicJson(request,{media});
 }
 
+// --- Reclutamiento público (migración fuera de Firebase, fase 3) ---
+// POST /applications (multipart): reemplaza la escritura anónima en
+// Firestore + Storage. Vive en dispatch porque es el Worker de entrada
+// pública (leads, prestadores); la revisión y Aprobar viven en
+// shinext-admin. Documentos a R2 privado (binding FILES, bucket
+// shinext-files) con clave no adivinable; nunca URL pública.
+const APPLICATION_EXPERIENCE=["none","under_1_year","1_3_years","over_3_years"];
+const APPLICATION_AVAILABILITY=["weekdays","weekends","both","variable"];
+const DOCUMENT_TYPES={
+  identity:{field:"identityDocument",label:"identificación oficial",required:true},
+  address:{field:"addressDocument",label:"comprobante de domicilio",required:true},
+  studies:{field:"studiesDocument",label:"comprobante de estudios",required:false},
+};
+const MAX_DOCUMENT_BYTES=10*1024*1024;
+
+function applicationFail(status,message){throw Object.assign(new Error(message),{status});}
+
+// Tipo real por firma de bytes, no solo por el MIME declarado.
+function sniffDocumentType(bytes){
+  if(bytes.length>=4&&bytes[0]===0x25&&bytes[1]===0x50&&bytes[2]===0x44&&bytes[3]===0x46)return "application/pdf";
+  if(bytes.length>=3&&bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff)return "image/jpeg";
+  if(bytes.length>=8&&bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4e&&bytes[3]===0x47)return "image/png";
+  return null;
+}
+
+async function applicationAttempt(env,key,limit,windowMs){
+  const now=Date.now();
+  const row=await env.DB.prepare("SELECT window_start,count FROM auth_attempts WHERE key=?").bind(key).first();
+  if(row&&now-Date.parse(row.window_start)<windowMs){
+    if(Number(row.count)>=limit)return false;
+    await env.DB.prepare("UPDATE auth_attempts SET count=count+1 WHERE key=?").bind(key).run();
+    return true;
+  }
+  await env.DB.prepare(`INSERT INTO auth_attempts(key,window_start,count) VALUES(?,?,1)
+    ON CONFLICT(key) DO UPDATE SET window_start=excluded.window_start,count=1`)
+    .bind(key,new Date(now).toISOString()).run();
+  return true;
+}
+
+async function createApplication(request,env){
+  if(!env.FILES){
+    return json(request,{error:"La carga de documentos estará disponible muy pronto. Inténtalo más tarde."},503);
+  }
+  const contentLength=Number(request.headers.get("Content-Length")||0);
+  if(contentLength>34*1024*1024){
+    return json(request,{error:"Los archivos son demasiado grandes. Cada documento debe pesar máximo 10 MB."},413);
+  }
+  let form;
+  try{form=await request.formData();}
+  catch{return json(request,{error:"No pudimos leer tu solicitud. Revisa los datos e inténtalo de nuevo."},400);}
+
+  const fullName=clean(form.get("fullName"),120);
+  const email=clean(form.get("email"),160).toLowerCase();
+  const phoneDigits=phone(form.get("phone"));
+  const zone=clean(form.get("zone"),120);
+  const experience=clean(form.get("experience"),40);
+  const availability=clean(form.get("availability"),40);
+  const serviceMode=form.get("serviceMode")==="shinext_partner"?"shinext_partner":"independent";
+  const consent=String(form.get("consent")||"");
+  const latRaw=form.get("lat"),lonRaw=form.get("lon");
+  const hasCoords=latRaw!==null&&latRaw!==""&&lonRaw!==null&&lonRaw!=="";
+  const lat=hasCoords&&validLatLon(latRaw,lonRaw)?Number(latRaw):null;
+  const lon=hasCoords&&validLatLon(latRaw,lonRaw)?Number(lonRaw):null;
+
+  if(fullName.length<3)return json(request,{error:"Escribe tu nombre completo."},400);
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return json(request,{error:"Escribe un correo válido."},400);
+  if(phoneDigits.length<10)return json(request,{error:"Escribe un teléfono válido de 10 dígitos."},400);
+  if(!isZone(zone))return json(request,{error:"Elige una zona válida."},400);
+  if(!APPLICATION_EXPERIENCE.includes(experience))return json(request,{error:"Elige tu experiencia en limpieza."},400);
+  if(!APPLICATION_AVAILABILITY.includes(availability))return json(request,{error:"Elige tu disponibilidad principal."},400);
+  if(!["on","true","1"].includes(consent))return json(request,{error:"Confirma que la información es correcta para enviar tu solicitud."},400);
+
+  // Anti-spam: 5 solicitudes por IP y 3 por correo al día.
+  const ip=request.headers.get("CF-Connecting-IP")||"sin-ip";
+  const dayMs=24*60*60*1000;
+  if(!(await applicationAttempt(env,`application:ip:${ip}`,5,dayMs))||
+     !(await applicationAttempt(env,`application:email:${email}`,3,dayMs))){
+    return json(request,{error:"Ya recibimos solicitudes recientes desde aquí. Espera un poco e inténtalo de nuevo."},429);
+  }
+
+  const existing=await env.DB.prepare(
+    "SELECT id,status FROM worker_applications WHERE email=? AND status!='rejected' ORDER BY created_at DESC LIMIT 1")
+    .bind(email).first();
+  if(existing){
+    return json(request,{error:existing.status==="approved"
+      ?"Ese correo ya tiene una cuenta de prestador en Shinext. Entra al portal con tu contraseña."
+      :"Ya recibimos una solicitud con ese correo y está en revisión. No necesitas enviarla de nuevo."},409);
+  }
+
+  const id=crypto.randomUUID();
+  const documents={};
+  const uploadedKeys=[];
+  try{
+    for(const [type,config] of Object.entries(DOCUMENT_TYPES)){
+      const file=form.get(config.field);
+      const hasFile=file&&typeof file==="object"&&typeof file.arrayBuffer==="function"&&file.size>0;
+      if(!hasFile){
+        if(config.required)applicationFail(400,`Falta tu ${config.label}.`);
+        documents[type]=null;
+        continue;
+      }
+      if(file.size>MAX_DOCUMENT_BYTES){
+        applicationFail(400,`Tu ${config.label} pesa más de 10 MB. Sube un archivo más ligero.`);
+      }
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      const contentType=sniffDocumentType(bytes);
+      if(!contentType){
+        applicationFail(400,`Tu ${config.label} debe ser PDF, JPG o PNG.`);
+      }
+      const safeName=String(file.name||"documento").replace(/[^a-zA-Z0-9._-]/g,"_").slice(-80);
+      const key=`worker-applications/${id}/${type}/${crypto.randomUUID()}-${safeName}`;
+      await env.FILES.put(key,bytes,{httpMetadata:{contentType}});
+      uploadedKeys.push(key);
+      documents[type]={key,name:String(file.name||"documento").slice(0,160),contentType,size:file.size};
+    }
+  }catch(error){
+    for(const key of uploadedKeys)await env.FILES.delete(key).catch(()=>{});
+    if(error?.status)return json(request,{error:error.message},error.status);
+    throw error;
+  }
+
+  const now=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO worker_applications
+    (id,full_name,email,phone,zone,experience,availability,service_mode,has_own_supplies,
+     status,documents_pending,documents,lat,lon,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,'received',0,?,?,?,?,?)`)
+    .bind(id,fullName,email,phoneDigits,zone,experience,availability,serviceMode,
+      serviceMode==="independent"?1:0,JSON.stringify(documents),lat,lon,now,now).run();
+  return json(request,{ok:true,id},201);
+}
+
 export default {
   async fetch(request,env){
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers:cors(request)});
@@ -604,6 +735,7 @@ export default {
       if(request.method==="GET"&&url.pathname==="/providers")return listProviders(request,env);
       if(request.method==="POST"&&url.pathname==="/quote")return quoteRequest(request);
       if(request.method==="POST"&&url.pathname==="/leads")return createLead(request,env);
+      if(request.method==="POST"&&url.pathname==="/applications")return createApplication(request,env);
       const ratingMatch=url.pathname.match(/^\/track\/([a-f0-9]{64})\/rating$/i);
       if(request.method==="POST"&&ratingMatch)return submitRating(request,env,ratingMatch[1]);
       const repeatMatch=url.pathname.match(/^\/track\/([a-f0-9]{64})\/repeat$/i);

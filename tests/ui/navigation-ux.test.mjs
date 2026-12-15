@@ -33,10 +33,11 @@ test("request flow is chunked into three understandable steps and prevents past 
   assert.match(requestJs,/min/);
 });
 
-test("worker signup explains deferred document verification when Storage is unavailable",()=>{
+test("worker signup asks documents up front and sends them to Cloudflare",()=>{
   assert.match(workerHtml,/id="documents-section"/);
-  assert.match(workerJs,/documents-section/);
-  assert.match(workerJs,/verificación documental/i);
+  assert.match(workerHtml,/Verificación documental/);
+  assert.match(workerJs,/\/applications/);
+  assert.doesNotMatch(workerJs,/firebase/i);
 });
 
 test("provider navigation names availability explicitly and marks current tab",()=>{

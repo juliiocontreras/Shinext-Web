@@ -1,10 +1,8 @@
 // Contenido del Shinext CRM: videos del blog (media_embeds) y banners
 // (banner_campaigns), gestionados en Cloudflare D1 vía el Worker
-// shinext-admin (permiso manage_content). Fase 2 de la migración fuera
-// de Firebase (2026-12-15): antes esto iba a las Cloud Functions
+// shinext-admin (permiso manage_content). Fase 2 de la migración a Cloudflare
+// (2026-12-15): antes esto iba a las Cloud Functions
 // saveMediaEmbed/saveBannerCampaign, bloqueadas en el plan Spark.
-import { httpsCallable } from "firebase/functions";
-import { firebaseCapabilities, getFirebase } from "../../lib/firebase-client";
 import { authFetch } from "../../lib/auth-client";
 import { errorMessage, escapeHtml } from "../../lib/format";
 import type { CrmView } from "./view";
@@ -14,27 +12,6 @@ export interface ContentView extends CrmView {
   collection?: undefined;
   renderItem?: undefined;
   mount: () => Promise<void>;
-}
-
-type SparkModeError = Error & { code?: string };
-
-// Reclutamiento (approveWorker) aún usa este puente hasta la fase 3 de
-// la migración; Contenido ya no lo usa.
-export function sparkSafeCallable(
-  name: string,
-): (payload: Record<string, unknown>) => Promise<unknown> {
-  return async (payload) => {
-    const { functions } = await getFirebase();
-    if (!firebaseCapabilities.functions) {
-      const error: SparkModeError = new Error(
-        "Esta acción está temporalmente deshabilitada mientras Shinext opera en modo gratuito de Firebase.",
-      );
-      error.code = "shinext/spark-mode";
-      throw error;
-    }
-    const invoke = httpsCallable(functions, name);
-    return (await invoke(payload)).data;
-  };
 }
 
 const ADMIN_API = "https://shinext-admin.juliiocontreras.workers.dev";
