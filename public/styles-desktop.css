@@ -94,3 +94,15 @@
   .worker-frame img{height:358px}
   .service-card a{font-size:.82rem;white-space:nowrap}
 }
+
+/* Hero recorte 2026-12-15 (escritorio): recorte mayor, panel con aire. */
+@media (min-width:768px){
+  .hero-visual{min-height:580px}
+  .worker-cutout{left:9%;width:272px}
+  .worker-shadow{left:9%;width:300px;bottom:18px}
+}
+@media (min-width:1080px){
+  .hero-visual{min-height:620px}
+  .worker-cutout{left:11%;width:296px}
+  .worker-shadow{left:11%;width:330px}
+}
