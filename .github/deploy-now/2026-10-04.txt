@@ -1,3 +1,0 @@
-Authorized production deployment trigger for Shinext Firebase V1.
-Date: 2026-10-04
-Target: all
