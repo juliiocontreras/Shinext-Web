@@ -1,4 +1,4 @@
-const CACHE = 'shinext-shell-v25';
+const CACHE = 'shinext-shell-v26';
 // v24: limpieza final de la migración (fase 6): sin SDK ni restos de
 // Firebase en el bundle; el backend completo vive en Cloudflare.
 // v21: contenido gestionado en Cloudflare (migración fase 2): banners y
@@ -11,7 +11,7 @@ const CACHE = 'shinext-shell-v25';
 // v12: rediseño (Archivo, sin amarillo, fotos en servicios y blog) — obliga a
 // descartar la shell vieja que los teléfonos ya tenían guardada.
 // v10: los bundles JS los genera Vite con hash y no van en la SHELL; se sirven por red.
-const SHELL = ['/', '/solicitar/', '/solicitar/solicitar.css', '/proveedores/', '/proveedores/proveedores.css', '/blog/', '/blog/limpieza-profunda-vs-mantenimiento/', '/blog/checklist-limpieza-airbnb-saltillo/', '/blog/limpieza-de-oficinas-en-saltillo/', '/styles.css', '/styles-desktop.css', '/overrides.css', '/manifest.webmanifest', '/brand/shinext-logo.webp', '/brand/shinext-icon-192.png', '/images/hero-worker.webp'];
+const SHELL = ['/', '/solicitar/', '/solicitar/solicitar.css', '/proveedores/', '/proveedores/proveedores.css', '/blog/', '/privacidad/', '/blog/limpieza-profunda-vs-mantenimiento/', '/blog/checklist-limpieza-airbnb-saltillo/', '/blog/limpieza-de-oficinas-en-saltillo/', '/styles.css', '/styles-desktop.css', '/overrides.css', '/manifest.webmanifest', '/brand/shinext-logo.webp', '/brand/shinext-icon-192.png', '/images/hero-worker.webp'];
 const SHELL_PATHS = new Set(SHELL);
 const PRIVATE_PREFIXES = ['/crm/', '/portal/', '/__/', '/seguimiento/'];
 
