@@ -2,48 +2,25 @@
 //
 // Puerto a TypeScript strict de portal/portal.js (884 líneas). El portal es
 // del PRESTADOR que recibe ofertas de servicio, no de un empleado: login con
-// rol worker + perfil activo, ofertas (Cloudflare y Firebase), servicios con
-// progreso, ganancias, insumos (solo Shinext Partners), disponibilidad
-// semanal y reputación.
+// rol worker + perfil activo, ofertas, servicios con progreso, ganancias,
+// insumos (solo Shinext Partners), disponibilidad semanal y reputación.
 //
-// Acceso propio en Cloudflare (migración fuera de Firebase, fase 1,
+// Todo en Cloudflare (migración fuera de Firebase, fases 1 y 4,
 // 2026-12-15): login y guard con el Worker shinext-auth (src/lib/
-// auth-client.ts), correo/contraseña; Google se suma después. Firebase
-// queda solo como fuente de datos heredada (Firestore/callables) hasta
-// las fases siguientes: sin sesión de Firebase esas listas se muestran
-// vacías y las ofertas vivas vienen del Worker shinext-provider.
+// auth-client.ts), correo/contraseña —Google se suma después— y la
+// operación completa (ofertas, servicios, notas, incidencias, ganancias,
+// insumos con foto y checklists) contra el Worker shinext-provider + D1.
+// Ya no queda ninguna lectura ni escritura de Firestore en el portal.
 //
 // NOTA — dispatch sin distancia: el dispatch rankea por zona,
 // disponibilidad, tipo de servicio, modo (independent / shinext_partner) y
 // rating, SIN lat/lon. No existe endpoint de búsqueda de proveedores ni de
 // distancia, así que este archivo no inventa coordenadas ni ese endpoint.
 import {
-  addDoc,
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  query,
-  serverTimestamp,
-  where,
-} from "firebase/firestore";
-import {
-  httpsCallable,
-  type Functions,
-} from "firebase/functions";
-import {
-  ref as storageRef,
-  uploadBytes,
-} from "firebase/storage";
-import {
-  firebaseCapabilities,
-  getFirebase,
-  type FirebaseServices,
-} from "../lib/firebase-client";
-import {
   authFetch,
   currentAccount,
   forgotPassword,
+  getAccessToken,
   login,
   logout,
   type AuthAccount,
@@ -53,14 +30,12 @@ import {
   errorMessage,
   escapeHtml,
   formatDateTime as formatDate,
-  humanizeAuthError,
   money as formatMoney,
 } from "../lib/format";
 import type {
   AvailabilitySlot,
   DateLike,
   EarningRecord,
-  OfferBackend,
   ProviderOffer,
   ProviderSummary,
   ServiceMode,
@@ -75,84 +50,8 @@ const page = document.body.dataset.page;
 const PROVIDER_API = "https://shinext-provider.juliiocontreras.workers.dev";
 
 // ---------------------------------------------------------------------------
-// Firebase perezoso: se inicializa una sola vez al entrar a login o portal.
+// Utilidades.
 // ---------------------------------------------------------------------------
-
-let firebaseServices: FirebaseServices | null = null;
-
-interface PortalCallables {
-  respondToOffer: CallableFn;
-  addServiceNote: CallableFn;
-  reportIncident: CallableFn;
-  createSupplyRequest: CallableFn;
-  updateSupplyRequest: CallableFn;
-  updateServiceStatus: CallableFn;
-}
-
-let portalCallables: PortalCallables | null = null;
-
-/** Una Cloud Function invocable con payload plano y resultado sin tipar. */
-type CallableFn = (payload: Record<string, unknown>) => Promise<{ data: unknown }>;
-
-function sparkSafeCallable(functions: Functions, name: string): CallableFn {
-  const invoke = httpsCallable<Record<string, unknown>, unknown>(functions, name);
-  return async (payload: Record<string, unknown>): Promise<{ data: unknown }> => {
-    if (!firebaseCapabilities.functions) {
-      throw Object.assign(
-        new Error(
-          "Esta acción está temporalmente deshabilitada mientras Shinext opera en modo gratuito de Firebase.",
-        ),
-        { code: "shinext/spark-mode" },
-      );
-    }
-    const result = await invoke(payload);
-    return { data: result.data };
-  };
-}
-
-/** Inicializa Firebase y las callables; rechaza si no hay configuración. */
-async function initFirebase(): Promise<FirebaseServices> {
-  if (firebaseServices && portalCallables) return firebaseServices;
-  const services = await getFirebase();
-  firebaseServices = services;
-  portalCallables = {
-    respondToOffer: sparkSafeCallable(services.functions, "respondToOffer"),
-    addServiceNote: sparkSafeCallable(services.functions, "addServiceNote"),
-    reportIncident: sparkSafeCallable(services.functions, "reportIncident"),
-    createSupplyRequest: sparkSafeCallable(services.functions, "createSupplyRequest"),
-    updateSupplyRequest: sparkSafeCallable(services.functions, "updateSupplyRequest"),
-    updateServiceStatus: sparkSafeCallable(services.functions, "updateServiceStatus"),
-  };
-  return services;
-}
-
-function requireCallables(): PortalCallables {
-  if (!portalCallables) {
-    throw new Error(
-      "Esta acción está temporalmente deshabilitada mientras Shinext opera en modo gratuito de Firebase.",
-    );
-  }
-  return portalCallables;
-}
-
-// ---------------------------------------------------------------------------
-// Utilidades sobre datos crudos de Firestore.
-// ---------------------------------------------------------------------------
-
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
-
-function asNumber(value: unknown): number | undefined {
-  if (typeof value === "number") return value;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function asStringArray(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.filter((item): item is string => typeof item === "string");
-}
 
 function asServiceMode(value: unknown): ServiceMode {
   return value === "shinext_partner" ? "shinext_partner" : "independent";
@@ -186,51 +85,8 @@ async function providerFetch<T>(path: string, options: RequestInit = {}): Promis
 // Errores y estado.
 // ---------------------------------------------------------------------------
 
-function errorCode(error: unknown): string {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    const code = (error as { code?: unknown }).code;
-    return typeof code === "string" ? code : "";
-  }
-  return "";
-}
-
 function humanizeError(error: unknown): string {
-  // Red de seguridad: un JSON inválido (p. ej. /__/firebase/init.json que
-  // devuelve HTML) nunca debe llegar crudo a la pantalla.
-  if (
-    error instanceof SyntaxError ||
-    (error instanceof Error && /JSON\.parse|unexpected character/i.test(error.message)) ||
-    (error instanceof Error && error.name === "FirebaseUnavailableError")
-  ) {
-    return "Firebase no está configurado en este despliegue. El Portal necesita la configuración pública de Firebase.";
-  }
   if (error instanceof Error && error.name === "AuthError") return error.message;
-  const code = errorCode(error);
-  // Errores de Firebase Auth: mensaje legible compartido con el CRM.
-  const authMessage = humanizeAuthError(error);
-  if (authMessage) return authMessage;
-  if (
-    code.includes("invalid-credential") ||
-    code.includes("wrong-password") ||
-    code.includes("user-not-found")
-  ) {
-    return "Correo o contraseña incorrectos.";
-  }
-  if (code.includes("too-many-requests")) {
-    return "Demasiados intentos. Espera unos minutos y vuelve a intentar.";
-  }
-  if (code.includes("network-request-failed") || code.includes("unavailable")) {
-    return "No pudimos conectar. Revisa tu internet e intenta otra vez.";
-  }
-  if (code.includes("already-exists")) {
-    return "Este servicio ya fue cubierto por otro Trabajador Shinext.";
-  }
-  if (code.includes("failed-precondition")) {
-    return "Esta solicitud ya no está disponible.";
-  }
-  if (code.includes("shinext/spark-mode")) {
-    return "Esta acción no está disponible por ahora en modo gratuito de Firebase.";
-  }
   return errorMessage(error, "No pudimos completar la acción.");
 }
 
@@ -435,10 +291,10 @@ function renderOffers(offers: ProviderOffer[]): void {
           ? `<div class="service-actions">
           ${
             canAccept
-              ? `<button class="offer-button accept" type="button" data-offer-action="accept" data-offer-id="${escapeHtml(offer.id)}" data-offer-backend="${escapeHtml(offer.backend ?? "firebase")}">Aceptar</button>`
+              ? `<button class="offer-button accept" type="button" data-offer-action="accept" data-offer-id="${escapeHtml(offer.id)}">Aceptar</button>`
               : ""
           }
-          <button class="offer-button reject" type="button" data-offer-action="reject" data-offer-id="${escapeHtml(offer.id)}" data-offer-backend="${escapeHtml(offer.backend ?? "firebase")}">No me interesa</button>
+          <button class="offer-button reject" type="button" data-offer-action="reject" data-offer-id="${escapeHtml(offer.id)}">No me interesa</button>
         </div>`
           : "";
 
@@ -721,62 +577,41 @@ function renderSupplyChecklists(checklists: SupplyChecklist[]): void {
 // Carga de operaciones del prestador.
 // ---------------------------------------------------------------------------
 
-type DocsSnapshot = {
-  docs: Array<{ id: string; data: () => Record<string, unknown> }>;
-};
+interface ServicesResponse {
+  services?: ServiceRecord[];
+}
+interface EarningsResponse {
+  earnings?: EarningRecord[];
+}
+interface SupplyRequestsResponse {
+  requests?: SupplyRequest[];
+}
+interface ChecklistsResponse {
+  checklists?: SupplyChecklist[];
+}
 
-async function loadWorkerOperations(services: FirebaseServices | null): Promise<void> {
-  const cloudOffersPromise = providerFetch<OffersResponse>("/offers").catch(
-    (): OffersResponse => ({ offers: [] }),
-  );
-  // Datos heredados de Firestore: solo con sesión de Firebase (ya no se
-  // crea ninguna desde la fase 1; se migran en las fases 3-4). Sin ella,
-  // las listas heredadas van vacías y mandan las ofertas de Cloudflare.
-  const firebaseUser = services?.auth.currentUser ?? null;
-  const empty: DocsSnapshot = { docs: [] };
-  const [
-    offersSnapshot,
-    servicesSnapshot,
-    earningsSnapshot,
-    suppliesSnapshot,
-    checklistSnapshot,
-    cloudOfferResult,
-  ] =
-    services && firebaseUser
-      ? await Promise.all([
-          getDocs(
-            query(collection(services.db, "serviceOffers"), where("workerUid", "==", firebaseUser.uid)),
-          ) as Promise<DocsSnapshot>,
-          getDocs(
-            query(collection(services.db, "services"), where("assignedWorkerUid", "==", firebaseUser.uid)),
-          ) as Promise<DocsSnapshot>,
-          getDocs(
-            query(collection(services.db, "workerEarnings"), where("workerUid", "==", firebaseUser.uid)),
-          ) as Promise<DocsSnapshot>,
-          getDocs(
-            query(collection(services.db, "supplyRequests"), where("workerUid", "==", firebaseUser.uid)),
-          ) as Promise<DocsSnapshot>,
-          getDocs(collection(services.db, "supplyChecklists")) as Promise<DocsSnapshot>,
-          cloudOffersPromise,
-        ])
-      : [empty, empty, empty, empty, empty, await cloudOffersPromise];
+async function loadWorkerOperations(): Promise<void> {
+  const [cloudOfferResult, servicesResult, earningsResult, suppliesResult, checklistsResult] =
+    await Promise.all([
+      providerFetch<OffersResponse>("/offers").catch((): OffersResponse => ({ offers: [] })),
+      providerFetch<ServicesResponse>("/services").catch((): ServicesResponse => ({ services: [] })),
+      providerFetch<EarningsResponse>("/earnings").catch((): EarningsResponse => ({ earnings: [] })),
+      providerFetch<SupplyRequestsResponse>("/supply-requests").catch(
+        (): SupplyRequestsResponse => ({ requests: [] }),
+      ),
+      providerFetch<ChecklistsResponse>("/supply-checklists").catch(
+        (): ChecklistsResponse => ({ checklists: [] }),
+      ),
+    ]);
 
-  const firebaseOffers: ProviderOffer[] = offersSnapshot.docs.map((document) => {
-    const data = document.data() as Record<string, unknown>;
-    return {
-      id: document.id,
-      status: asString(data.status) ?? "pending",
-      backend: "firebase" as OfferBackend,
-      createdAt: data.createdAt,
-      workerView: data.workerView as ProviderOffer["workerView"],
-    };
-  });
-  const cloudOffers: ProviderOffer[] = (cloudOfferResult.offers ?? []).map((offer) => ({
+  const offers: ProviderOffer[] = (cloudOfferResult.offers ?? []).map((offer) => ({
     id: offer.id ?? "",
     status: offer.status ?? "pending",
-    backend: "cloudflare" as OfferBackend,
     workerView: {
-      serviceType: offer.service_type,
+      serviceType:
+        { home: "Casa y hogar", airbnb: "Airbnb", office: "Oficina", commerce: "Comercio", industrial: "Industrial" }[
+          offer.service_type ?? ""
+        ] ?? offer.service_type,
       zone: offer.zone,
       scheduledAt: offer.requested_date,
       durationMinutes: 0,
@@ -785,80 +620,12 @@ async function loadWorkerOperations(services: FirebaseServices | null): Promise<
       clientPrice: Number(offer.client_price ?? 0),
     },
   }));
-  const offers = [...cloudOffers, ...firebaseOffers].sort((a, b) => {
-    const aDate = dateFrom(a.createdAt as DateLike)?.getTime() || 0;
-    const bDate = dateFrom(b.createdAt as DateLike)?.getTime() || 0;
-    return bDate - aDate;
-  });
-
-  const serviceRecords: ServiceRecord[] = servicesSnapshot.docs.map((document) => {
-    const data = document.data() as Record<string, unknown>;
-    return {
-      id: document.id,
-      status: asString(data.status) ?? "",
-      serviceType: asString(data.serviceType),
-      zone: asString(data.zone),
-      scheduledAt: data.scheduledAt,
-      completedAt: data.completedAt,
-      fullAddress: asString(data.fullAddress),
-      clientContactName: asString(data.clientContactName),
-      clientContactPhone: asString(data.clientContactPhone),
-      instructions: asString(data.instructions),
-      workerEarning: asNumber(data.workerEarning),
-    };
-  });
-
-  const earnings: EarningRecord[] = earningsSnapshot.docs
-    .map((document) => {
-      const data = document.data() as Record<string, unknown>;
-      return {
-        id: document.id,
-        serviceId: asString(data.serviceId),
-        amount: asNumber(data.amount),
-        paymentStatus: asString(data.paymentStatus),
-        generatedAt: data.generatedAt,
-      };
-    })
-    .sort((a, b) => {
-      const aDate = dateFrom(a.generatedAt as DateLike)?.getTime() || 0;
-      const bDate = dateFrom(b.generatedAt as DateLike)?.getTime() || 0;
-      return bDate - aDate;
-    });
-
-  const supplies: SupplyRequest[] = suppliesSnapshot.docs
-    .map((document) => {
-      const data = document.data() as Record<string, unknown>;
-      return {
-        id: document.id,
-        category: asString(data.category),
-        item: asString(data.item),
-        quantity: asNumber(data.quantity),
-        status: asString(data.status),
-        createdAt: data.createdAt,
-      };
-    })
-    .sort((a, b) => {
-      const aDate = dateFrom(a.createdAt as DateLike)?.getTime() || 0;
-      const bDate = dateFrom(b.createdAt as DateLike)?.getTime() || 0;
-      return bDate - aDate;
-    });
 
   renderOffers(offers);
-  renderServices(serviceRecords);
-  renderEarnings(earnings);
-  renderSupplyRequests(supplies);
-  renderSupplyChecklists(
-    checklistSnapshot.docs.map((document) => {
-      const data = document.data() as Record<string, unknown>;
-      return {
-        id: document.id,
-        title: asString(data.title),
-        serviceType: asString(data.serviceType),
-        items: asStringArray(data.items),
-        active: typeof data.active === "boolean" ? data.active : undefined,
-      };
-    }),
-  );
+  renderServices(servicesResult.services ?? []);
+  renderEarnings(earningsResult.earnings ?? []);
+  renderSupplyRequests(suppliesResult.requests ?? []);
+  renderSupplyChecklists(checklistsResult.checklists ?? []);
 }
 
 // ---------------------------------------------------------------------------
@@ -870,7 +637,6 @@ async function handleOfferAction(event: Event): Promise<void> {
   if (!button) return;
   const offerId = button.dataset.offerId ?? "";
   const decision = button.dataset.offerAction ?? "";
-  const backend = (button.dataset.offerBackend ?? "firebase") as OfferBackend;
   const card = button.closest("[data-offer-card]");
   const feedback = card?.querySelector<HTMLElement>(".offer-feedback");
   const buttons = card?.querySelectorAll<HTMLButtonElement>("[data-offer-action]") ?? [];
@@ -885,14 +651,10 @@ async function handleOfferAction(event: Event): Promise<void> {
   );
 
   try {
-    if (backend === "cloudflare") {
-      await providerFetch(`/offers/${encodeURIComponent(offerId)}/respond`, {
-        method: "POST",
-        body: JSON.stringify({ decision }),
-      });
-    } else {
-      await requireCallables().respondToOffer({ offerId, decision });
-    }
+    await providerFetch(`/offers/${encodeURIComponent(offerId)}/respond`, {
+      method: "POST",
+      body: JSON.stringify({ decision }),
+    });
     setStatus(
       feedback,
       decision === "accept"
@@ -900,7 +662,7 @@ async function handleOfferAction(event: Event): Promise<void> {
         : "Solicitud rechazada. Gracias por responder.",
       "success",
     );
-    await loadWorkerOperations(firebaseServices);
+    await loadWorkerOperations();
   } catch (error) {
     setStatus(feedback, humanizeError(error), "error");
     buttons.forEach((item) => {
@@ -930,7 +692,10 @@ async function handleServiceProgress(event: Event): Promise<void> {
   setStatus(feedback, "Actualizando servicio…", "info");
 
   try {
-    await requireCallables().updateServiceStatus({ serviceId, status: nextStatus });
+    await providerFetch(`/services/${encodeURIComponent(serviceId)}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status: nextStatus }),
+    });
     setStatus(
       feedback,
       nextStatus === "completed"
@@ -938,7 +703,7 @@ async function handleServiceProgress(event: Event): Promise<void> {
         : "Estado actualizado.",
       "success",
     );
-    await loadWorkerOperations(firebaseServices);
+    await loadWorkerOperations();
   } catch (error) {
     setStatus(feedback, humanizeError(error), "error");
     button.disabled = false;
@@ -972,22 +737,24 @@ async function handleServiceFollowup(event: Event): Promise<void> {
 
   try {
     if (action === "incident") {
-      await requireCallables().reportIncident({ serviceId, description: text.trim() });
+      await providerFetch(`/services/${encodeURIComponent(serviceId)}/incidents`, {
+        method: "POST",
+        body: JSON.stringify({ description: text.trim() }),
+      });
       setStatus(
         feedback,
         "Incidencia enviada. Operaciones Shinext ya puede darle seguimiento.",
         "success",
       );
     } else {
-      await requireCallables().addServiceNote({
-        serviceId,
-        text: text.trim(),
-        visibility: "worker",
+      await providerFetch(`/services/${encodeURIComponent(serviceId)}/notes`, {
+        method: "POST",
+        body: JSON.stringify({ text: text.trim(), visibility: "worker" }),
       });
       setStatus(feedback, "Nota guardada en la bitácora del servicio.", "success");
     }
 
-    await loadWorkerOperations(firebaseServices);
+    await loadWorkerOperations();
   } catch (error) {
     setStatus(feedback, humanizeError(error), "error");
   } finally {
@@ -1161,8 +928,7 @@ async function initPortal(): Promise<void> {
   const loading = document.querySelector<HTMLElement>("#portal-loading");
   const app = document.querySelector<HTMLElement>("#portal-app");
 
-  // Guard con sesión propia (shinext-auth). Firebase solo aporta datos
-  // heredados si hubiera sesión; su ausencia no bloquea el portal.
+  // Guard con sesión propia (shinext-auth).
   let account: AuthAccount | null = null;
   try {
     account = await currentAccount();
@@ -1184,7 +950,6 @@ async function initPortal(): Promise<void> {
     return;
   }
 
-  const services = await initFirebase().catch(() => null);
   try {
     const worker = await getWorkerProfile(account);
     currentWorker = worker;
@@ -1194,7 +959,7 @@ async function initPortal(): Promise<void> {
       // Best-effort: el portal funciona aunque el espejo de perfil falle.
     });
     await hydrateProviderReputation();
-    await loadWorkerOperations(services);
+    await loadWorkerOperations();
     if (loading) loading.hidden = true;
     if (app) app.hidden = false;
   } catch (error) {
@@ -1253,16 +1018,6 @@ async function initPortal(): Promise<void> {
 
   supplyForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const currentUser = services?.auth.currentUser ?? null;
-    if (!services || !currentUser) {
-      setStatus(
-        supplyStatus,
-        "Las solicitudes de insumos se están migrando a Cloudflare y estarán disponibles muy pronto. Si necesitas insumos, avisa a Shinext por WhatsApp.",
-        "error",
-      );
-      return;
-    }
-
     const category = String(
       supplyForm.querySelector<HTMLInputElement>('input[name="category"]')?.value ?? "",
     );
@@ -1287,49 +1042,26 @@ async function initPortal(): Promise<void> {
           "Las solicitudes de insumos están disponibles únicamente para Shinext Partners.",
         );
       }
-
-      let requestId: string;
-      if (firebaseCapabilities.functions) {
-        const result = await requireCallables().createSupplyRequest({
-          category,
-          item,
-          quantity,
-          note,
-        });
-        const data = result.data as Record<string, unknown> | null;
-        if (typeof data?.requestId !== "string" || !data.requestId) {
-          throw new Error("No pudimos completar la acción.");
-        }
-        requestId = data.requestId;
-      } else {
-        const requestRef = await addDoc(collection(services.db, "supplyRequests"), {
-          workerUid: currentUser.uid,
-          category,
-          item,
-          quantity,
-          note,
-          status: "reported",
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        requestId = requestRef.id;
+      if (photo && photo.size > 8 * 1024 * 1024) {
+        throw new Error("La foto supera el máximo de 8 MB.");
       }
 
-      if (photo && firebaseCapabilities.storage) {
-        if (photo.size > 8 * 1024 * 1024) {
-          throw new Error("La foto supera el máximo de 8 MB.");
-        }
-
-        const extension = photo.name.split(".").pop()?.toLowerCase() || "jpg";
-        const path = `supply-requests/${currentUser.uid}/${requestId}/evidence.${extension}`;
-        await uploadBytes(storageRef(services.storage, path), photo, {
-          contentType: photo.type,
-        });
-        await requireCallables().updateSupplyRequest({
-          requestId,
-          action: "attach_photo",
-          photoPath: path,
-        });
+      // Una sola llamada multipart: datos + foto opcional a R2 privado.
+      const formData = new FormData();
+      formData.set("category", category);
+      formData.set("item", item);
+      formData.set("quantity", String(quantity));
+      formData.set("note", note);
+      if (photo) formData.set("photo", photo);
+      const token = await getAccessToken();
+      const response = await fetch(`${PROVIDER_API}/supply-requests`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        throw new Error(body.error || "No pudimos completar la acción.");
       }
 
       supplyForm.reset();
@@ -1340,7 +1072,7 @@ async function initPortal(): Promise<void> {
         "Aviso enviado. Compras Shinext podrá darle seguimiento.",
         "success",
       );
-      await loadWorkerOperations(services);
+      await loadWorkerOperations();
     } catch (error) {
       setStatus(supplyStatus, humanizeError(error), "error");
     } finally {

@@ -4,13 +4,8 @@
 // Flujo del marketplace: el cliente cotiza contra el Worker dispatch
 // (POST /quote), acepta el precio y crea el lead (POST /leads); el Worker
 // empareja la solicitud con hasta 3 prestadores por zona, disponibilidad,
-// tipo de servicio, modalidad y rating (sin distancia geográfica real: no
-// hay lat/lon). El espejo a Firestore (serviceRequests) es best-effort y
-// usa getFirebase() perezoso: sin Firebase en Pages, el dispatch por
-// Workers sigue funcionando y la solicitud se registra igual.
-import { signInAnonymously } from "firebase/auth";
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
-import { getFirebase } from "./lib/firebase-client";
+// tipo de servicio, modalidad y rating. El lead vive solo en D1 vía
+// dispatch (fase 4: el espejo a Firestore serviceRequests se retiró).
 import { errorMessage, localTodayISO, money, normalizePhone, readJson } from "./lib/format";
 import type {
   ApiErrorBody,
@@ -213,36 +208,6 @@ quoteAccepted?.addEventListener("change", () => {
   }
 });
 
-/**
- * Espejo best-effort del lead en Firestore (colección serviceRequests).
- * Si Firebase no está disponible en Pages, solo se registra la advertencia:
- * el lead ya quedó creado en el Worker y el dispatch continúa.
- */
-async function mirrorLeadToFirestore(
-  payload: Omit<LeadPayload, "quoteAccepted" | "quotedClientPrice"> & {
-    clientPrice: number;
-    quoteConfirmed: boolean;
-  },
-): Promise<void> {
-  try {
-    const { auth, db } = await getFirebase();
-    const credential = auth.currentUser
-      ? { user: auth.currentUser }
-      : await signInAnonymously(auth);
-    await addDoc(collection(db, "serviceRequests"), {
-      ownerUid: credential.user.uid,
-      ...payload,
-      status: "new",
-      dispatchStatus: "pending",
-      source: "web",
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    console.warn("Shinext Firestore lead mirror unavailable.", error);
-  }
-}
-
 form?.addEventListener("submit", (event) => {
   void (async () => {
     event.preventDefault();
@@ -293,24 +258,6 @@ form?.addEventListener("submit", (event) => {
       if (!response.ok) {
         throw new Error(result.error || "No pudimos registrar la solicitud.");
       }
-
-      void mirrorLeadToFirestore({
-        serviceType: payload.serviceType,
-        cleaningLevel: payload.cleaningLevel,
-        zone: payload.zone,
-        requestedDate: payload.requestedDate,
-        timeWindow: payload.timeWindow,
-        spaceSize: payload.spaceSize,
-        frequency: payload.frequency,
-        suppliesSource: payload.suppliesSource,
-        details: payload.details,
-        clientName: payload.clientName,
-        clientPhone: payload.clientPhone,
-        clientEmail: payload.clientEmail,
-        clientPrice: Number(result.clientPrice || payload.quotedClientPrice || 0),
-        pricingVersion: payload.pricingVersion,
-        quoteConfirmed: true,
-      });
 
       form.hidden = true;
       if (success) success.hidden = false;

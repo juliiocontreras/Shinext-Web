@@ -28,6 +28,9 @@ button { cursor: pointer; }
   padding-bottom: calc(92px + env(safe-area-inset-bottom));
 }
 
+/* hidden debe ganar a display:grid/flex de cada bloque (bug fase 4). */
+[hidden]{display:none!important}
+
 .portal-loading {
   min-height: 100vh;
   display: grid;

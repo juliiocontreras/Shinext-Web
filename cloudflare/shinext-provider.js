@@ -184,6 +184,250 @@ async function respondOffer(request,env,user,offerId){
   return json(request,{ok:true,status:"accepted",leadId:offer.lead_id});
 }
 
+// --- Operación del prestador (migración fuera de Firebase, fase 4) ---
+// Reemplaza las lecturas Firestore del portal (serviceOffers/services/
+// workerEarnings/supplyRequests/supplyChecklists) y las callables
+// respondToOffer (ya vivía aquí), addServiceNote, reportIncident,
+// updateServiceStatus, createSupplyRequest y updateSupplyRequest
+// (attach_photo). El servicio asignado es el lead de D1: la etapa
+// operativa vive en leads.service_stage y se sincroniza con
+// leads.status, que es lo que leen seguimiento/calificación en dispatch.
+// Mismas validaciones y textos que las Cloud Functions originales.
+function fail(status,message){throw Object.assign(new Error(message),{status});}
+async function writeAudit(env,account,action,targetType,targetId,metadata){
+  await env.DB.prepare(`INSERT INTO audit_log(id,action,actor_id,actor_role,target_type,target_id,metadata,created_at)
+    VALUES(?,?,?,?,?,?,?,?)`)
+    .bind(crypto.randomUUID(),action,account.id,account.role,targetType,targetId,
+      JSON.stringify(metadata||{}),new Date().toISOString()).run();
+}
+
+const SERVICE_LABELS={home:"Casa y hogar",airbnb:"Airbnb",office:"Oficina",commerce:"Comercio",industrial:"Industrial"};
+
+// Etapa operativa derivada: service_stage manda; sin ella (leads previos
+// a la fase 4) se deduce de leads.status.
+function leadStage(lead){
+  if(lead.service_stage)return lead.service_stage;
+  if(lead.status==="completed")return "completed";
+  if(lead.status==="in_progress")return "started";
+  if(lead.status==="cancelled")return "cancelled";
+  return "scheduled";
+}
+
+async function assignedLead(env,uid,leadId){
+  const lead=await env.DB.prepare(`SELECT id,status,service_stage,stage_before_incident,
+    assigned_worker_uid,service_type,zone,requested_date,time_window,details,
+    client_name,client_phone,worker_earning,completed_at
+    FROM leads WHERE id=?`).bind(leadId).first();
+  if(!lead)fail(404,"El servicio no existe.");
+  if(lead.assigned_worker_uid!==uid)fail(403,"Este servicio no está asignado a tu cuenta.");
+  return lead;
+}
+
+async function listServices(request,env,user){
+  const rows=await env.DB.prepare(`SELECT id,status,service_stage,service_type,zone,
+    requested_date,time_window,details,client_name,client_phone,worker_earning,
+    completed_at,created_at
+    FROM leads WHERE assigned_worker_uid=? AND status IN ('assigned','confirmed','in_progress','completed')
+    ORDER BY requested_date ASC, created_at DESC LIMIT 100`).bind(user.id).all();
+  const services=(rows.results||[]).map(lead=>({
+    id:lead.id,
+    status:leadStage(lead),
+    serviceType:SERVICE_LABELS[lead.service_type]||lead.service_type,
+    zone:lead.zone,
+    scheduledAt:lead.requested_date?`${lead.requested_date}T12:00:00`:null,
+    timeWindow:lead.time_window,
+    completedAt:lead.completed_at||null,
+    clientContactName:lead.client_name||null,
+    clientContactPhone:lead.client_phone||null,
+    instructions:lead.details||null,
+    workerEarning:Number(lead.worker_earning||0),
+  }));
+  return json(request,{services});
+}
+
+const WORKER_TRANSITIONS={scheduled:["en_route"],en_route:["started"],started:["completed"]};
+
+async function updateServiceStatus(request,env,user,leadId){
+  const body=await request.json().catch(()=>({}));
+  const next=String(body.status||"").trim();
+  if(!next)fail(400,"Faltan datos del servicio.");
+  const lead=await assignedLead(env,user.id,leadId);
+  const current=leadStage(lead);
+  if(!WORKER_TRANSITIONS[current]?.includes(next)){
+    fail(409,"El servicio no puede avanzar a ese estado.");
+  }
+  const now=new Date().toISOString();
+  const leadStatus=next==="completed"?"completed":"in_progress";
+  await env.DB.prepare(`UPDATE leads SET service_stage=?,status=?,status_updated_by=?,
+    en_route_at=CASE WHEN ?='en_route' THEN ? ELSE en_route_at END,
+    started_at=CASE WHEN ?='started' THEN ? ELSE started_at END,
+    completed_at=CASE WHEN ?='completed' THEN ? ELSE completed_at END,
+    updated_at=? WHERE id=?`)
+    .bind(next,leadStatus,user.id,next,now,next,now,next,now,now,leadId).run();
+  await writeAudit(env,user,"service.status_updated","service",leadId,{from:current,to:next});
+  return json(request,{ok:true,serviceId:leadId,status:next});
+}
+
+async function addServiceNote(request,env,user,leadId){
+  const body=await request.json().catch(()=>({}));
+  const text=String(body.text||"").trim();
+  if(text.length<2||text.length>1500){
+    fail(400,"La nota debe tener entre 2 y 1500 caracteres.");
+  }
+  const lead=await assignedLead(env,user.id,leadId);
+  const id=crypto.randomUUID();
+  await env.DB.prepare(`INSERT INTO service_notes(id,lead_id,author_id,author_type,service_stage,text,visibility,created_at)
+    VALUES(?,?,?,?,?,?,?,?)`)
+    .bind(id,leadId,user.id,"worker",leadStage(lead),text,"worker",new Date().toISOString()).run();
+  await writeAudit(env,user,"service_note.created","service",leadId,{noteId:id,visibility:"worker"});
+  return json(request,{ok:true,noteId:id},201);
+}
+
+async function reportIncident(request,env,user,leadId){
+  const body=await request.json().catch(()=>({}));
+  const description=String(body.description||"").trim();
+  if(description.length<4||description.length>2000){
+    fail(400,"Describe la situación con entre 4 y 2000 caracteres.");
+  }
+  const lead=await assignedLead(env,user.id,leadId);
+  const current=leadStage(lead);
+  if(current==="completed"||current==="cancelled"){
+    fail(409,"Este servicio ya finalizó y no admite incidencias.");
+  }
+  const now=new Date().toISOString();
+  const incidentId=crypto.randomUUID();
+  const alertId=crypto.randomUUID();
+  await env.DB.prepare(`INSERT INTO incidents(id,lead_id,reporter_id,reporter_type,description,status,created_at,updated_at)
+    VALUES(?,?,?,?,?,'open',?,?)`)
+    .bind(incidentId,leadId,user.id,"worker",description,now,now).run();
+  await env.DB.prepare(`INSERT INTO alerts(id,type,status,priority,lead_id,incident_id,title,created_at,updated_at)
+    VALUES(?,'service_incident','open','high',?,?,?, ?,?)`)
+    .bind(alertId,leadId,incidentId,"Incidencia en servicio",now,now).run();
+  await env.DB.prepare(`UPDATE leads SET stage_before_incident=?,service_stage='incident',updated_at=? WHERE id=?`)
+    .bind(current==="incident"?(lead.stage_before_incident||"scheduled"):current,now,leadId).run();
+  await writeAudit(env,user,"service_incident.reported","service",leadId,{incidentId,alertId});
+  return json(request,{ok:true,incidentId,alertId},201);
+}
+
+async function listEarnings(request,env,user){
+  const rows=await env.DB.prepare(`SELECT id,lead_id,amount,currency,payment_status,generated_at,paid_at
+    FROM worker_earnings WHERE worker_uid=? ORDER BY generated_at DESC LIMIT 200`)
+    .bind(user.id).all();
+  const earnings=(rows.results||[]).map(row=>({
+    id:row.id,serviceId:row.lead_id,amount:Number(row.amount||0),
+    currency:row.currency,paymentStatus:row.payment_status,
+    generatedAt:row.generated_at,paidAt:row.paid_at||null,
+  }));
+  return json(request,{earnings});
+}
+
+const SUPPLY_CATEGORIES=["cleaning_products","tools","uniform"];
+const MAX_SUPPLY_PHOTO_BYTES=8*1024*1024;
+
+function sniffImageType(bytes){
+  if(bytes.length>=3&&bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff)return "image/jpeg";
+  if(bytes.length>=8&&bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4e&&bytes[3]===0x47)return "image/png";
+  if(bytes.length>=12&&bytes[0]===0x52&&bytes[1]===0x49&&bytes[2]===0x46&&bytes[3]===0x46
+    &&bytes[8]===0x57&&bytes[9]===0x45&&bytes[10]===0x42&&bytes[11]===0x50)return "image/webp";
+  return null;
+}
+
+async function storeSupplyPhoto(env,uid,requestId,file){
+  if(!env.FILES)fail(503,"El almacén de fotos no está disponible. Inténtalo más tarde.");
+  if(file.size>MAX_SUPPLY_PHOTO_BYTES)fail(400,"La foto supera el máximo de 8 MB.");
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  const contentType=sniffImageType(bytes);
+  if(!contentType)fail(400,"La foto debe ser JPG, PNG o WebP.");
+  const ext=contentType==="image/png"?"png":contentType==="image/webp"?"webp":"jpg";
+  const key=`supply-requests/${uid}/${requestId}/${crypto.randomUUID()}-evidence.${ext}`;
+  await env.FILES.put(key,bytes,{httpMetadata:{contentType}});
+  return {key,name:String(file.name||"foto").slice(0,160),contentType,size:file.size};
+}
+
+function supplyRecord(row){
+  return{id:row.id,category:row.category,item:row.item,quantity:Number(row.quantity||1),
+    note:row.note||"",status:row.status,hasPhoto:Boolean(row.photo_key),
+    createdAt:row.created_at,updatedAt:row.updated_at};
+}
+
+async function listSupplyRequests(request,env,user){
+  const rows=await env.DB.prepare(`SELECT * FROM supply_requests WHERE worker_uid=?
+    ORDER BY created_at DESC LIMIT 100`).bind(user.id).all();
+  return json(request,{requests:(rows.results||[]).map(supplyRecord)});
+}
+
+// Multipart: category, item, quantity, note y photo opcional en una sola
+// llamada (antes: callable + subida a Storage + attach_photo).
+async function createSupplyRequest(request,env,user){
+  const profile=await env.DB.prepare("SELECT uid,active FROM providers WHERE uid=?").bind(user.id).first();
+  if(!profile||profile.active!==1)fail(409,"Tu perfil de trabajador no está activo.");
+  let form;
+  try{form=await request.formData();}
+  catch{fail(400,"No pudimos leer tu solicitud. Revisa los datos e inténtalo de nuevo.");}
+  const category=String(form.get("category")||"");
+  if(!SUPPLY_CATEGORIES.includes(category))fail(400,"Selecciona una categoría de insumo válida.");
+  const item=String(form.get("item")||"").trim();
+  if(item.length<2||item.length>120)fail(400,"Indica qué insumo necesitas.");
+  const quantity=Number(form.get("quantity"));
+  if(!Number.isInteger(quantity)||quantity<1||quantity>99){
+    fail(400,"La cantidad debe ser un número entre 1 y 99.");
+  }
+  const note=String(form.get("note")||"").trim();
+  if(note.length>500)fail(400,"La nota es demasiado larga.");
+
+  const id=crypto.randomUUID();
+  const file=form.get("photo");
+  const hasPhoto=file&&typeof file==="object"&&typeof file.arrayBuffer==="function"&&file.size>0;
+  const photo=hasPhoto?await storeSupplyPhoto(env,user.id,id,file):null;
+  const now=new Date().toISOString();
+  try{
+    await env.DB.prepare(`INSERT INTO supply_requests(id,worker_uid,category,item,quantity,note,status,
+      photo_key,photo_name,photo_content_type,photo_size,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,'reported',?,?,?,?,?,?)`)
+      .bind(id,user.id,category,item,quantity,note,
+        photo?.key||null,photo?.name||null,photo?.contentType||null,photo?.size||null,now,now).run();
+  }catch(error){
+    if(photo)await env.FILES.delete(photo.key).catch(()=>{});
+    throw error;
+  }
+  await writeAudit(env,user,"supply_request.created","supplyRequest",id,{category,item,quantity});
+  return json(request,{ok:true,requestId:id},201);
+}
+
+// attach_photo de la callable original: solo el dueño, solo en reported.
+async function attachSupplyPhoto(request,env,user,requestId){
+  const row=await env.DB.prepare("SELECT * FROM supply_requests WHERE id=?").bind(requestId).first();
+  if(!row)fail(404,"La solicitud de insumo no existe.");
+  if(row.worker_uid!==user.id||row.status!=="reported"){
+    fail(403,"No puedes modificar esta solicitud.");
+  }
+  let form;
+  try{form=await request.formData();}
+  catch{fail(400,"No pudimos leer la foto. Inténtalo de nuevo.");}
+  const file=form.get("photo");
+  if(!file||typeof file!=="object"||typeof file.arrayBuffer!=="function"||!file.size){
+    fail(400,"Adjunta una fotografía.");
+  }
+  const photo=await storeSupplyPhoto(env,user.id,requestId,file);
+  if(row.photo_key)await env.FILES.delete(row.photo_key).catch(()=>{});
+  await env.DB.prepare(`UPDATE supply_requests SET photo_key=?,photo_name=?,photo_content_type=?,photo_size=?,updated_at=? WHERE id=?`)
+    .bind(photo.key,photo.name,photo.contentType,photo.size,new Date().toISOString(),requestId).run();
+  return json(request,{ok:true,requestId});
+}
+
+async function listSupplyChecklists(request,env){
+  const rows=await env.DB.prepare(`SELECT * FROM supply_checklists WHERE active=1
+    ORDER BY created_at DESC LIMIT 100`).all();
+  const checklists=(rows.results||[]).map(row=>{
+    let items=[];
+    try{items=JSON.parse(row.items||"[]");}catch{}
+    return{id:row.id,title:row.title,serviceType:row.service_type,
+      items:Array.isArray(items)?items:[],active:true};
+  });
+  return json(request,{checklists});
+}
+
+
 export default {
   async fetch(request,env){
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers:cors(request)});
@@ -197,12 +441,26 @@ export default {
       if(request.method==="GET"&&url.pathname==="/offers")return await listOffers(request,env,user);
       const match=url.pathname.match(/^\/offers\/([^/]+)\/respond$/);
       if(request.method==="POST"&&match)return await respondOffer(request,env,user,match[1]);
+      if(request.method==="GET"&&url.pathname==="/services")return await listServices(request,env,user);
+      const serviceMatch=url.pathname.match(/^\/services\/([^/]+)\/(status|notes|incidents)$/);
+      if(request.method==="POST"&&serviceMatch){
+        if(serviceMatch[2]==="status")return await updateServiceStatus(request,env,user,serviceMatch[1]);
+        if(serviceMatch[2]==="notes")return await addServiceNote(request,env,user,serviceMatch[1]);
+        return await reportIncident(request,env,user,serviceMatch[1]);
+      }
+      if(request.method==="GET"&&url.pathname==="/earnings")return await listEarnings(request,env,user);
+      if(request.method==="GET"&&url.pathname==="/supply-requests")return await listSupplyRequests(request,env,user);
+      if(request.method==="POST"&&url.pathname==="/supply-requests")return await createSupplyRequest(request,env,user);
+      const photoMatch=url.pathname.match(/^\/supply-requests\/([^/]+)\/photo$/);
+      if(request.method==="POST"&&photoMatch)return await attachSupplyPhoto(request,env,user,photoMatch[1]);
+      if(request.method==="GET"&&url.pathname==="/supply-checklists")return await listSupplyChecklists(request,env);
       return json(request,{error:"Not found"},404);
     }catch(error){
       const message=String(error?.message||error);
       if(message==="legacy_session")return json(request,{error:"Tu sesión anterior ya no es válida. Inicia sesión de nuevo.",code:"legacy_session"},401);
       if(message==="unauthenticated")return json(request,{error:"Inicia sesión."},401);
       if(message==="forbidden")return json(request,{error:"No autorizado."},403);
+      if(error?.status)return json(request,{error:message},error.status);
       return json(request,{error:"No se pudo completar la operación."},500);
     }
   }

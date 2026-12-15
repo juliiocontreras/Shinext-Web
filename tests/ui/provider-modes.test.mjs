@@ -18,12 +18,13 @@ test("worker onboarding exposes both operating modes",()=>{
 test("portal surfaces provider mode and service supply checklist",()=>{
   assert.match(portalHtml,/worker-mode-badge/);
   assert.match(portalHtml,/service-supply-checklist/);
-  assert.match(portalJs,/supplyChecklists/);
+  assert.match(portalJs,/supply-checklists/);
 });
 
 test("purchasing module manages inventory and checklist templates",()=>{
   assert.match(purchasing,/inventory/);
-  assert.match(purchasing,/supplyChecklists/);
-  assert.match(purchasing,/addDoc|setDoc/);
-  assert.match(purchasing,/deleteDoc/);
+  assert.match(purchasing,/\/purchasing\/checklists/);
+  assert.match(purchasing,/\/purchasing\/inventory/);
+  assert.match(purchasing,/method: "DELETE"/);
+  assert.doesNotMatch(purchasing,/firebase\//);
 });

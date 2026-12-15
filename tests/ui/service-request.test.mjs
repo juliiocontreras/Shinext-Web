@@ -14,14 +14,13 @@ test("public request flow is mobile-first and captures matching fields",()=>{
   assert.match(html,/viewport-fit=cover/);
 });
 
-test("public request sends the lead to the Cloudflare dispatcher and mirrors it to Firestore",()=>{
+test("public request sends the lead only to the Cloudflare dispatcher (fase 4, sin espejo Firestore)",()=>{
   assert.match(js,/shinext-dispatch\.juliiocontreras\.workers\.dev/);
   assert.match(js,/fetch\(/);
   assert.match(js,/\/leads/);
-  assert.match(js,/signInAnonymously/);
-  assert.match(js,/collection\(db,\s*"serviceRequests"\)/);
-  assert.match(js,/status:\s*"new"/);
-  assert.match(js,/dispatchStatus:\s*"pending"/);
+  assert.doesNotMatch(js,/signInAnonymously/);
+  assert.doesNotMatch(js,/mirrorLeadToFirestore/);
+  assert.doesNotMatch(js,/from "firebase\//);
 });
 
 test("firestore only permits tightly-shaped owner-created public leads",()=>{

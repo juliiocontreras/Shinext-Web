@@ -31,10 +31,10 @@ test("login uses email and password authentication", () => {
   assert.match(portalJs, /await login\(email, password\)/);
 });
 
-test("portal connects worker offers to callable accept/reject flow", () => {
-  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "respondToOffer"\)/);
-  assert.match(portalJs, /const invoke = httpsCallable<.+>\(functions, name\)/);
-  assert.match(portalJs, /where\("workerUid", "==", firebaseUser\.uid\)/);
+test("portal connects worker offers to Cloudflare accept/reject flow (fase 4)", () => {
+  assert.match(portalJs, /\/offers\/\$\{encodeURIComponent\(offerId\)\}\/respond/);
+  assert.match(portalJs, /providerFetch<OffersResponse>\("\/offers"\)/);
+  assert.doesNotMatch(portalJs, /sparkSafeCallable|firebase\//i);
   assert.match(portalJs, /data-offer-action="accept"/);
   assert.match(portalJs, /data-offer-action="reject"/);
 });
@@ -51,36 +51,34 @@ test("portal never renders client price or Shinext margin in offer cards", () =>
 
 
 test("confirmed services expose note and incident actions", () => {
-  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "addServiceNote"\)/);
-  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "reportIncident"\)/);
+  assert.match(portalJs, /\/services\/\$\{encodeURIComponent\(serviceId\)\}\/notes/);
+  assert.match(portalJs, /\/services\/\$\{encodeURIComponent\(serviceId\)\}\/incidents/);
   assert.match(portalJs, /data-service-action="note"/);
   assert.match(portalJs, /data-service-action="incident"/);
 });
 
 
 test("worker earnings dashboard reads only worker-owned earnings and renders payment state", () => {
-  assert.match(portalJs, /collection\(services.db, "workerEarnings"\)/);
-  assert.match(portalJs, /where\("workerUid", "==", firebaseUser\.uid\)/);
+  assert.match(portalJs, /providerFetch<EarningsResponse>\("\/earnings"\)/);
   assert.match(portalJs, /paymentStatus === "paid"/);
   assert.match(portalJs, /#earning-total/);
   assert.match(portalJs, /#earning-pending/);
 });
 
 
-test("worker supply form connects categories, callable workflow and optional photo upload", () => {
+test("worker supply form connects categories, Cloudflare workflow and optional photo upload (fase 4)", () => {
   assert.match(portalHtml, /id="supply-request-form"/);
   assert.match(portalHtml, /data-supply-category="cleaning_products"/);
   assert.match(portalHtml, /data-supply-category="tools"/);
   assert.match(portalHtml, /data-supply-category="uniform"/);
-  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "createSupplyRequest"\)/);
-  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "updateSupplyRequest"\)/);
-  assert.match(portalJs, /uploadBytes/);
-  assert.match(portalJs, /collection\(services.db, "supplyRequests"\)/);
+  assert.match(portalJs, /fetch\(`\$\{PROVIDER_API\}\/supply-requests`/);
+  assert.match(portalJs, /new FormData\(\)/);
+  assert.match(portalJs, /photo\.size > 8 \* 1024 \* 1024/);
 });
 
 
 test("worker can progress an assigned service in simple ordered steps", () => {
-  assert.match(portalJs, /sparkSafeCallable\(services\.functions, "updateServiceStatus"\)/);
+  assert.match(portalJs, /\/services\/\$\{encodeURIComponent\(serviceId\)\}\/status/);
   assert.match(portalJs, /Voy en camino/);
   assert.match(portalJs, /Iniciar servicio/);
   assert.match(portalJs, /Finalizar servicio/);

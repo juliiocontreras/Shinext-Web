@@ -20,10 +20,13 @@ test("worker application sends documents to Cloudflare dispatch (fase 3)", () =>
   assert.doesNotMatch(application, /firebase/i);
 });
 
-test("portal callables fail closed when Functions are unavailable", () => {
-  assert.match(portal, /firebaseCapabilities/);
-  assert.match(portal, /firebaseCapabilities\.functions/);
-  assert.match(portal, /modo gratuito|modo Spark/i);
+test("portal operation runs on Cloudflare; Spark bridge is gone (fase 4)", () => {
+  assert.match(portal, /shinext-provider/);
+  assert.match(portal, /\/supply-requests/);
+  assert.match(portal, /\/earnings/);
+  assert.doesNotMatch(portal, /sparkSafeCallable/);
+  assert.doesNotMatch(portal, /firebaseCapabilities/);
+  assert.doesNotMatch(portal, /from "firebase\//);
 });
 
 test("CRM content runs on Cloudflare; Spark bridge is gone (fase 3)", () => {

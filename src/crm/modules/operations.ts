@@ -1,17 +1,16 @@
 // Operaciones del Shinext CRM: solicitudes de servicio y asignaciones.
 //
-// La lista principal viene del Worker shinext-admin
-// (GET /leads, POST /leads/:id/status) con Bearer del idToken de Firebase.
-// El shell del CRM además lista la colección Firestore serviceRequests como
-// respaldo; si el Worker falla, se conserva esa lista ya cargada.
+// Todo viene del Worker shinext-admin con el token propio (fase 4):
+// leads (GET /leads, POST /leads/:id/status), cierre que genera la
+// ganancia (POST /leads/:id/close, reemplaza closeService) e
+// incidencias/alertas del portal (GET /operations/incidents|alerts).
+// La colección heredada serviceRequests ya no se lee.
 import { authFetch } from "../../lib/auth-client";
 import { errorMessage, escapeHtml, money } from "../../lib/format";
 import type { CrmRecord, CrmView } from "./view";
 import { asNumber, asString } from "./view";
 
 export interface OperationsView extends CrmView {
-  collection: "serviceRequests";
-  renderItem: (item: CrmRecord) => string;
   mount: () => Promise<void>;
 }
 
@@ -58,6 +57,8 @@ export interface CloudLead extends CrmRecord {
   queued_reminders?: number;
   commission_rate?: number;
   payment_status?: string;
+  service_stage?: string;
+  earning_payment_status?: string;
 }
 
 interface LifecycleAction {
@@ -135,7 +136,7 @@ function renderLead(item: CloudLead): string {
     </div>
     <div class="crm-service-actions">
       <span class="crm-row-status">${escapeHtml(label(asString(item.status)))}</span>
-      ${action ? `<button class="crm-primary-button crm-inline-action" type="button" data-lead-status="${escapeHtml(action.status)}">${escapeHtml(action.label)}</button>` : ""}
+      ${action ? `<button class="crm-primary-button crm-inline-action" type="button" data-lead-status="${escapeHtml(action.status)}">${escapeHtml(action.label)}</button>` : ""}${item.status === "completed" && !item.earning_payment_status ? `<button class="crm-primary-button crm-inline-action" type="button" data-lead-close="1">Cerrar y generar ganancia</button>` : ""}${item.earning_payment_status ? `<span class="crm-row-status">Ganancia ${item.earning_payment_status === "paid" ? "pagada" : "pendiente de pago"}</span>` : ""}
     </div>
   </article>`;
 }
@@ -186,13 +187,100 @@ async function renderCloudLeads(): Promise<void> {
       }
     });
   });
+
+  list.querySelectorAll("[data-lead-close]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      if (!(button instanceof HTMLButtonElement)) return;
+      const row = button.closest("[data-lead-id]");
+      const leadId =
+        row instanceof HTMLElement ? row.dataset.leadId : undefined;
+      if (!leadId) return;
+      button.disabled = true;
+      const original = button.textContent;
+      button.textContent = "Cerrando…";
+      try {
+        await adminFetch(`/leads/${encodeURIComponent(leadId)}/close`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        await renderCloudLeads();
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = original;
+        window.alert(errorMessage(error, "No se pudo cerrar el servicio."));
+      }
+    });
+  });
+}
+
+interface IncidentRow {
+  id: string;
+  leadId: string;
+  description: string;
+  status: string;
+  reporterName: string | null;
+  serviceType: string | null;
+  zone: string | null;
+  requestedDate: string | null;
+  createdAt: string;
+}
+
+async function renderIncidents(): Promise<void> {
+  const list = document.querySelector("#incidents-list");
+  if (!list) return;
+  let incidents: IncidentRow[] = [];
+  try {
+    const payload = await adminFetch("/operations/incidents");
+    incidents = Array.isArray(payload["incidents"])
+      ? (payload["incidents"] as IncidentRow[])
+      : [];
+  } catch {
+    list.innerHTML =
+      '<div class="crm-empty">No tienes acceso a esta información o no pudo cargarse.</div>';
+    return;
+  }
+  list.innerHTML = incidents.length
+    ? incidents
+        .map((incident) => {
+          const open = incident.status === "open";
+          const meta = [
+            label(asString(incident.serviceType)),
+            incident.zone || "",
+            incident.requestedDate || "",
+            incident.reporterName ? `Reportó ${incident.reporterName}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return `<article class="crm-list-row"><div><small>${open ? "Incidencia abierta" : "Incidencia resuelta"}</small><strong>${escapeHtml(incident.description)}</strong><span>${escapeHtml(meta)}</span></div><span class="crm-row-actions"><span class="crm-row-status">${open ? "Abierta" : "Resuelta"}</span>${open ? `<button class="crm-row-button" type="button" data-incident-resolve="${escapeHtml(incident.id)}">Resolver</button>` : ""}</span></article>`;
+        })
+        .join("")
+    : '<div class="crm-empty">Sin incidencias reportadas.</div>';
+
+  list.querySelectorAll("[data-incident-resolve]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      if (!(button instanceof HTMLButtonElement)) return;
+      const id = button.dataset.incidentResolve;
+      if (!id) return;
+      button.disabled = true;
+      try {
+        await adminFetch(`/operations/incidents/${encodeURIComponent(id)}/resolve`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        await renderIncidents();
+        await renderCloudLeads().catch(() => {});
+      } catch (error) {
+        button.disabled = false;
+        window.alert(errorMessage(error, "No se pudo resolver la incidencia."));
+      }
+    });
+  });
 }
 
 export function operationsView(): OperationsView {
   return {
     title: "Operaciones",
     kicker: "Servicios y asignaciones",
-    collection: "serviceRequests",
     html: `
       <section class="crm-panel">
         <div class="crm-panel-head">
@@ -201,16 +289,24 @@ export function operationsView(): OperationsView {
         </div>
         <div id="module-list" class="crm-list"><div class="crm-empty">Cargando solicitudes…</div></div>
       </section>
+      <section class="crm-panel crm-content-lists">
+        <div class="crm-panel-head">
+          <div><p>Seguimiento</p><h2>Incidencias de servicio</h2></div>
+        </div>
+        <div id="incidents-list" class="crm-list"><div class="crm-empty">Cargando incidencias…</div></div>
+      </section>
     `,
-    renderItem(item) {
-      return `<article class="crm-list-row"><div><small>${escapeHtml(asString(item["status"]) || "Nueva")}</small><strong>${escapeHtml(asString(item["serviceType"]) || "Servicio de limpieza")}</strong><span>${escapeHtml(asString(item["zone"]) || "Zona por confirmar")} · ${escapeHtml(asString(item["clientContactName"]) || asString(item["clientName"]) || "Cliente")}</span></div><span class="crm-row-status">${item["assignedWorkerUid"] ? "Asignado" : "Pendiente"}</span></article>`;
-    },
     async mount() {
       try {
         await renderCloudLeads();
       } catch {
-        // Keep the Firestore-rendered fallback already loaded by the CRM shell.
+        const list = document.querySelector("#module-list");
+        if (list) {
+          list.innerHTML =
+            '<div class="crm-empty">No tienes acceso a esta información o no pudo cargarse.</div>';
+        }
       }
+      await renderIncidents();
     },
   };
 }

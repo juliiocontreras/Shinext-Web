@@ -6,14 +6,8 @@
 // Firebase, fase 1, 2026-12-15): login y guard con el Worker
 // shinext-auth (src/lib/auth-client.ts); roles y permisos equivalentes
 // a los de Firebase, con overrides grant/revoke resueltos en servidor.
-// Firestore queda como fuente heredada de los módulos hasta las fases
-// 2-4: sin sesión de Firebase muestran el aviso de migración, y
-// Operaciones ya lee del Worker shinext-admin con el token propio.
-import { collection, getDocs } from "firebase/firestore";
-import {
-  getFirebase,
-  type FirebaseServices,
-} from "../lib/firebase-client";
+// Todos los módulos leen del Worker shinext-admin con el token propio
+// (fase 4: ya ninguna lista del CRM sale de Firestore).
 import {
   currentAccount,
   forgotPassword,
@@ -116,10 +110,7 @@ function effectiveModules(account: AuthAccount): ModuleKey[] {
   return [...allowed];
 }
 
-async function loadModule(
-  key: string,
-  services: FirebaseServices | null,
-): Promise<void> {
+async function loadModule(key: string): Promise<void> {
   const def = MODULE_DEFS[key as ModuleKey] ?? MODULE_DEFS.dashboard;
   const view = def.view();
   const title = document.querySelector("#crm-section-title");
@@ -134,37 +125,6 @@ async function loadModule(
     .forEach((button) =>
       button.classList.toggle("active", button.dataset.crmModule === key),
     );
-  if (view.collection) {
-    if (!services?.auth.currentUser) {
-      // Módulo aún en Firestore (fases 2-4): sin sesión de Firebase no
-      // hay lectura posible; aviso claro en vez de lista vacía engañosa.
-      const list = document.querySelector("#module-list");
-      if (list) {
-        list.innerHTML =
-          '<div class="crm-empty">Este módulo se está migrando a Cloudflare y estará disponible muy pronto.</div>';
-      }
-    } else try {
-      const snap = await getDocs(collection(services.db, view.collection));
-      const list = document.querySelector("#module-list");
-      if (list) {
-        list.innerHTML = snap.empty
-          ? '<div class="crm-empty">No hay registros para mostrar.</div>'
-          : snap.docs
-              .map((d) =>
-                view.renderItem
-                  ? view.renderItem({ id: d.id, ...d.data() })
-                  : "",
-              )
-              .join("");
-      }
-    } catch {
-      const list = document.querySelector("#module-list");
-      if (list) {
-        list.innerHTML =
-          '<div class="crm-empty">No tienes acceso a esta información o no pudo cargarse.</div>';
-      }
-    }
-  }
   if (view.mount) await view.mount();
 }
 
@@ -252,9 +212,6 @@ async function initApp(): Promise<void> {
     return;
   }
 
-  // Firebase solo aporta los módulos heredados si hubiera sesión.
-  const services = await getFirebase().catch(() => null);
-
   const roleEl = document.querySelector("#crm-user-role");
   if (roleEl) roleEl.textContent = roleLabel(account.role);
   const nameEl = document.querySelector("#crm-user-name");
@@ -282,7 +239,7 @@ async function initApp(): Promise<void> {
         button.addEventListener("click", async () => {
           const key = button.dataset.crmModule;
           if (!key) return;
-          await loadModule(key, services);
+          await loadModule(key);
           document
             .querySelector(".crm-sidebar")
             ?.classList.remove("open");
@@ -294,7 +251,7 @@ async function initApp(): Promise<void> {
   }
   if (loading) loading.hidden = true;
   if (app) app.hidden = false;
-  await loadModule("dashboard", services);
+  await loadModule("dashboard");
 
   document
     .querySelector("#crm-logout")

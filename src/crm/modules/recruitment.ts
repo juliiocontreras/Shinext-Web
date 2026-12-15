@@ -12,8 +12,6 @@ import type { CrmView } from "./view";
 import { setStatusText } from "./view";
 
 export interface RecruitmentView extends CrmView {
-  collection?: undefined;
-  renderItem?: undefined;
   mount: () => Promise<void>;
 }
 

@@ -1,9 +1,9 @@
 // Vista de un módulo del Shinext CRM: lo que crm.ts espera de cada módulo.
-// Cada módulo exporta una función que devuelve una vista con esta forma y,
-// cuando aplica, su propia interfaz (p. ej. RecruitmentView) que la extiende
-// con la colección y el renderItem que le corresponden.
+// Cada módulo exporta una función que devuelve una vista con esta forma y
+// carga sus datos en mount() contra el Worker shinext-admin (fase 4: ya
+// ninguna lista del CRM sale de Firestore).
 
-/** Un documento de Firestore ya leído: id + campos crudos sin tipar. */
+/** Un registro ya leído de la API: id + campos crudos sin tipar. */
 export type CrmRecord = Record<string, unknown> & { id: string };
 
 export interface CrmView {
@@ -11,12 +11,8 @@ export interface CrmView {
   title: string;
   /** Subtítulo que se muestra en #crm-section-kicker. */
   kicker: string;
-  /** Colección de Firestore que el shell lista en #module-list (opcional). */
-  collection?: string;
   /** HTML de la vista, que se inyecta en #crm-content. */
   html: string;
-  /** Render de un documento de `collection` (opcional). */
-  renderItem?: (item: CrmRecord) => string;
   /** Trabajo extra tras inyectar el HTML (opcional): formularios, listas. */
   mount?: () => Promise<void> | void;
 }

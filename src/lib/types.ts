@@ -20,7 +20,6 @@ export type LeadStatus =
   | "cancelled";
 export type OfferStatus = "pending" | "accepted" | "rejected" | "covered" | "cancelled";
 export type OfferDecision = "accept" | "reject";
-export type OfferBackend = "firebase" | "cloudflare";
 export type RecurrenceStatus = "none" | "active" | "paused";
 export type PaymentStatus = "not_started" | "pending" | "paid";
 
@@ -177,7 +176,6 @@ export interface ProviderSummary {
 export interface ProviderOffer {
   id: string;
   status: OfferStatus | string;
-  backend: OfferBackend;
   service_type?: string;
   zone?: string;
   requested_date?: string;
@@ -321,7 +319,7 @@ export type CrmRole =
   | "sales"
   | "worker";
 
-/** Valor de fecha que puede venir de Firestore, de D1 o de un input. */
+/** Valor de fecha que puede venir de D1 (ISO) o de un input. */
 export type DateLike = { toDate: () => Date } | string | Date | number | null | undefined;
 
 /** Error de API (Worker Cloudflare o Firebase) con mensaje legible. */

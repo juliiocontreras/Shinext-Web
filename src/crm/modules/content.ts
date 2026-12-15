@@ -9,8 +9,6 @@ import type { CrmView } from "./view";
 import { asNumber, asString, formValue, setStatusText } from "./view";
 
 export interface ContentView extends CrmView {
-  collection?: undefined;
-  renderItem?: undefined;
   mount: () => Promise<void>;
 }
 

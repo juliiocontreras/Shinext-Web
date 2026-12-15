@@ -9,7 +9,7 @@ function cors(request){
     "Content-Type":"application/json; charset=utf-8",
     "Access-Control-Allow-Origin":ALLOWED_ORIGINS.has(origin)?origin:"https://shinext.site",
     "Access-Control-Allow-Headers":"Authorization, Content-Type",
-    "Access-Control-Allow-Methods":"GET,POST,PATCH,OPTIONS",
+    "Access-Control-Allow-Methods":"GET,POST,PATCH,DELETE,OPTIONS",
     "Vary":"Origin",
   };
 }
@@ -42,11 +42,6 @@ async function verifySession(request,env){
   return account;
 }
 
-async function verifyStaff(request,env){
-  const account=await verifySession(request,env);
-  if(!["director","operations"].includes(String(account.role||"")))throw new Error("forbidden");
-  return account;
-}
 
 // Permisos efectivos: mismo modelo que shinext-auth (rol + overrides
 // grant/revoke; director siempre puede todo). Si cambia el modelo allí,
@@ -91,7 +86,8 @@ async function listLeads(request,env){
     l.space_size,l.frequency,l.supplies_source,l.client_name,l.client_phone,l.client_email,l.status,
     l.assigned_worker_uid,l.client_price,l.commission_rate,l.worker_earning,l.payment_status,l.payment_amount,
     l.frequency,l.recurrence_status,l.repeat_of_lead_id,l.preferred_provider_uid,l.next_suggested_date,l.recurrence_confirmation_status,
-    l.client_confirmation_status,l.client_confirmed_at,
+    l.client_confirmation_status,l.client_confirmed_at,l.service_stage,l.completed_at,l.closed_at,
+    (SELECT payment_status FROM worker_earnings we WHERE we.lead_id=l.id) AS earning_payment_status,
     (SELECT COUNT(*) FROM service_reminders sr WHERE sr.lead_id=l.id AND sr.status='queued') AS queued_reminders,
     l.created_at,l.updated_at,p.rating AS provider_rating,p.completed_services
     FROM leads l
@@ -119,8 +115,13 @@ async function updateStatus(request,env,leadId){
   if(current.status!==next&&!transitions[current.status]?.has(next)){
     return json(request,{error:"La transición de estado no es válida."},409);
   }
-  await env.DB.prepare("UPDATE leads SET status=?,updated_at=? WHERE id=?")
-    .bind(next,new Date().toISOString(),leadId).run();
+  const now=new Date().toISOString();
+  const stage=next==="completed"?"completed":next==="in_progress"?"started":next==="cancelled"?"cancelled":null;
+  await env.DB.prepare(`UPDATE leads SET status=?,updated_at=?,
+    service_stage=COALESCE(?,service_stage),
+    completed_at=CASE WHEN ?='completed' THEN COALESCE(completed_at,?) ELSE completed_at END
+    WHERE id=?`)
+    .bind(next,now,stage,next,now,leadId).run();
   return json(request,{ok:true,status:next});
 }
 
@@ -498,6 +499,350 @@ async function approveApplication(request,env,account,id){
     existingAccount:authResult.existing===true,emailSent:authResult.emailSent===true});
 }
 
+// --- Operación CRM (migración fuera de Firebase, fase 4) ---
+// Reemplaza Compras (supplyRequests/inventory/supplyChecklists directos a
+// Firestore + updateSupplyRequest), Contabilidad (workerEarnings +
+// markWorkerPayment), el cierre de servicio (closeService, sin UI hasta
+// ahora) y las notas/incidencias/alertas que el portal genera. Permisos
+// del auth nuevo: manage_supplies, manage_inventory,
+// view_financial_summary, manage_payments, manage_services.
+
+const SUPPLY_CATEGORIES=["cleaning_products","tools","uniform"];
+const SUPPLY_NEXT={reported:"reviewed",reviewed:"preparing_purchasing",
+  preparing_purchasing:"ready_for_delivery",ready_for_delivery:"delivered",delivered:null};
+
+function supplyRequestRecord(row){
+  return{id:row.id,workerUid:row.worker_uid,workerName:row.worker_name||null,
+    category:row.category,item:row.item,quantity:Number(row.quantity||1),
+    note:row.note||"",status:row.status,hasPhoto:Boolean(row.photo_key),
+    deliveredAt:row.delivered_at||null,createdAt:row.created_at,updatedAt:row.updated_at};
+}
+
+async function listSupplyRequests(request,env){
+  const rows=await env.DB.prepare(`SELECT s.*,a.display_name AS worker_name
+    FROM supply_requests s LEFT JOIN accounts a ON a.id=s.worker_uid
+    ORDER BY CASE s.status WHEN 'delivered' THEN 1 ELSE 0 END, s.created_at DESC LIMIT 200`).all();
+  return json(request,{requests:(rows.results||[]).map(supplyRequestRecord)});
+}
+
+// Transición de estado (updateSupplyRequest action=transition original).
+async function updateSupplyRequest(request,env,account,id){
+  const row=await env.DB.prepare("SELECT * FROM supply_requests WHERE id=?").bind(id).first();
+  if(!row)return json(request,{error:"La solicitud de insumo no existe."},404);
+  const body=await request.json().catch(()=>({}));
+  const next=String(body.status||"");
+  if(!(next in SUPPLY_NEXT))fail(400,"Estado de insumo no válido.");
+  if(SUPPLY_NEXT[row.status]!==next)fail(409,"La solicitud no puede avanzar a ese estado.");
+  const now=new Date().toISOString();
+  await env.DB.prepare(`UPDATE supply_requests SET status=?,status_updated_by=?,updated_at=?,
+    delivered_at=CASE WHEN ?='delivered' THEN ? ELSE delivered_at END WHERE id=?`)
+    .bind(next,account.id,now,next,now,id).run();
+  await writeAudit(env,account,"supply_request.status_updated","supplyRequest",id,
+    {from:row.status,to:next});
+  return json(request,{ok:true,requestId:id,status:next});
+}
+
+// Foto privada del insumo: solo con permiso de compras, desde R2.
+async function downloadSupplyPhoto(request,env,id){
+  const row=await env.DB.prepare("SELECT photo_key,photo_name,photo_content_type FROM supply_requests WHERE id=?")
+    .bind(id).first();
+  if(!row)return json(request,{error:"La solicitud de insumo no existe."},404);
+  if(!row.photo_key)return json(request,{error:"Esta solicitud no tiene foto."},404);
+  if(!env.FILES)return json(request,{error:"El almacén de fotos no está disponible."},503);
+  const object=await env.FILES.get(row.photo_key);
+  if(!object)return json(request,{error:"Esta solicitud no tiene foto."},404);
+  const headers=cors(request);
+  headers["Content-Type"]=row.photo_content_type||"application/octet-stream";
+  headers["Content-Disposition"]=`inline; filename="${String(row.photo_name||"foto").replace(/["\\]/g,"_")}"`;
+  headers["Cache-Control"]="private, no-store";
+  return new Response(object.body,{status:200,headers});
+}
+
+function inventoryRecord(row){
+  return{id:row.id,name:row.name,category:row.category,unit:row.unit,
+    stock:Number(row.stock||0),minimumStock:Number(row.minimum_stock||0),
+    createdAt:row.created_at,updatedAt:row.updated_at};
+}
+function inventoryFields(body,partial){
+  const out={};
+  const has=(k)=>Object.prototype.hasOwnProperty.call(body,k);
+  if(!partial||has("name"))out.name=requiredText(body.name,120,"Insumo");
+  if(!partial||has("category")){
+    const category=String(body.category||"cleaning_products");
+    if(!SUPPLY_CATEGORIES.includes(category))fail(400,"Selecciona una categoría de insumo válida.");
+    out.category=category;
+  }
+  if(!partial||has("unit"))out.unit=requiredText(body.unit||"pz",30,"Unidad");
+  for(const key of ["stock","minimumStock"]){
+    if(!partial||has(key)){
+      const value=Number(body[key]??0);
+      if(!Number.isFinite(value)||value<0||value>1000000)fail(400,"La existencia no es válida.");
+      out[key==="stock"?"stock":"minimum_stock"]=Math.round(value*100)/100;
+    }
+  }
+  return out;
+}
+async function listInventory(request,env){
+  const rows=await env.DB.prepare("SELECT * FROM inventory ORDER BY name ASC LIMIT 500").all();
+  return json(request,{inventory:(rows.results||[]).map(inventoryRecord)});
+}
+async function createInventory(request,env,account){
+  const body=await request.json().catch(()=>({}));
+  const f=inventoryFields(body,false);
+  const id=crypto.randomUUID();
+  const now=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO inventory(id,name,category,unit,stock,minimum_stock,created_by,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?)`)
+    .bind(id,f.name,f.category,f.unit,f.stock,f.minimum_stock,account.id,now,now).run();
+  await writeAudit(env,account,"inventory.created","inventory",id,{name:f.name});
+  const row=await env.DB.prepare("SELECT * FROM inventory WHERE id=?").bind(id).first();
+  return json(request,{ok:true,item:inventoryRecord(row)},201);
+}
+async function updateInventory(request,env,account,id){
+  const current=await env.DB.prepare("SELECT * FROM inventory WHERE id=?").bind(id).first();
+  if(!current)return json(request,{error:"Insumo no encontrado."},404);
+  const body=await request.json().catch(()=>({}));
+  const f=inventoryFields(body,true);
+  const sets=[];const values=[];
+  for(const column of ["name","category","unit","stock","minimum_stock"]){
+    if(column in f){sets.push(`${column}=?`);values.push(f[column]);}
+  }
+  if(!sets.length)return json(request,{ok:true,item:inventoryRecord(current)});
+  sets.push("updated_at=?");values.push(new Date().toISOString(),id);
+  await env.DB.prepare(`UPDATE inventory SET ${sets.join(",")} WHERE id=?`).bind(...values).run();
+  await writeAudit(env,account,"inventory.updated","inventory",id,{fields:Object.keys(f)});
+  const row=await env.DB.prepare("SELECT * FROM inventory WHERE id=?").bind(id).first();
+  return json(request,{ok:true,item:inventoryRecord(row)});
+}
+async function deleteInventory(request,env,account,id){
+  const current=await env.DB.prepare("SELECT id,name FROM inventory WHERE id=?").bind(id).first();
+  if(!current)return json(request,{error:"Insumo no encontrado."},404);
+  await env.DB.prepare("DELETE FROM inventory WHERE id=?").bind(id).run();
+  await writeAudit(env,account,"inventory.deleted","inventory",id,{name:current.name});
+  return json(request,{ok:true});
+}
+
+function checklistRecord(row){
+  let items=[];
+  try{items=JSON.parse(row.items||"[]");}catch{}
+  return{id:row.id,serviceType:row.service_type,title:row.title,
+    items:Array.isArray(items)?items:[],active:row.active===1,
+    createdAt:row.created_at,updatedAt:row.updated_at};
+}
+function checklistFields(body,partial){
+  const out={};
+  const has=(k)=>Object.prototype.hasOwnProperty.call(body,k);
+  if(!partial||has("serviceType"))out.service_type=requiredText(body.serviceType,80,"Tipo de servicio");
+  if(!partial||has("title"))out.title=requiredText(body.title,120,"Título");
+  if(!partial||has("items")){
+    const items=(Array.isArray(body.items)?body.items:[])
+      .map(item=>String(item||"").trim().slice(0,120)).filter(Boolean).slice(0,60);
+    if(!items.length)fail(400,"Escribe al menos un insumo en la lista.");
+    out.items=JSON.stringify(items);
+  }
+  if(has("active"))out.active=body.active===false?0:1;
+  return out;
+}
+async function listChecklists(request,env){
+  const rows=await env.DB.prepare("SELECT * FROM supply_checklists ORDER BY created_at DESC LIMIT 200").all();
+  return json(request,{checklists:(rows.results||[]).map(checklistRecord)});
+}
+async function createChecklist(request,env,account){
+  const body=await request.json().catch(()=>({}));
+  const f=checklistFields(body,false);
+  const id=crypto.randomUUID();
+  const now=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO supply_checklists(id,service_type,title,items,active,created_by,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?)`)
+    .bind(id,f.service_type,f.title,f.items,f.active??1,account.id,now,now).run();
+  await writeAudit(env,account,"supply_checklist.created","supplyChecklist",id,{title:f.title});
+  const row=await env.DB.prepare("SELECT * FROM supply_checklists WHERE id=?").bind(id).first();
+  return json(request,{ok:true,checklist:checklistRecord(row)},201);
+}
+async function updateChecklist(request,env,account,id){
+  const current=await env.DB.prepare("SELECT * FROM supply_checklists WHERE id=?").bind(id).first();
+  if(!current)return json(request,{error:"Checklist no encontrado."},404);
+  const body=await request.json().catch(()=>({}));
+  const f=checklistFields(body,true);
+  const sets=[];const values=[];
+  for(const column of ["service_type","title","items","active"]){
+    if(column in f){sets.push(`${column}=?`);values.push(f[column]);}
+  }
+  if(!sets.length)return json(request,{ok:true,checklist:checklistRecord(current)});
+  sets.push("updated_at=?");values.push(new Date().toISOString(),id);
+  await env.DB.prepare(`UPDATE supply_checklists SET ${sets.join(",")} WHERE id=?`).bind(...values).run();
+  await writeAudit(env,account,"supply_checklist.updated","supplyChecklist",id,{fields:Object.keys(f)});
+  const row=await env.DB.prepare("SELECT * FROM supply_checklists WHERE id=?").bind(id).first();
+  return json(request,{ok:true,checklist:checklistRecord(row)});
+}
+async function deleteChecklist(request,env,account,id){
+  const current=await env.DB.prepare("SELECT id,title FROM supply_checklists WHERE id=?").bind(id).first();
+  if(!current)return json(request,{error:"Checklist no encontrado."},404);
+  await env.DB.prepare("DELETE FROM supply_checklists WHERE id=?").bind(id).run();
+  await writeAudit(env,account,"supply_checklist.deleted","supplyChecklist",id,{title:current.title});
+  return json(request,{ok:true});
+}
+
+function earningRecord(row){
+  return{id:row.id,serviceId:row.lead_id,workerUid:row.worker_uid,
+    workerName:row.worker_name||null,amount:Number(row.amount||0),
+    currency:row.currency,paymentStatus:row.payment_status,
+    generatedAt:row.generated_at,paidAt:row.paid_at||null,
+    serviceType:row.service_type||null,zone:row.zone||null,
+    requestedDate:row.requested_date||null};
+}
+async function listEarnings(request,env){
+  const rows=await env.DB.prepare(`SELECT e.*,a.display_name AS worker_name,
+    l.service_type,l.zone,l.requested_date
+    FROM worker_earnings e
+    LEFT JOIN accounts a ON a.id=e.worker_uid
+    LEFT JOIN leads l ON l.id=e.lead_id
+    ORDER BY e.generated_at DESC LIMIT 500`).all();
+  const earnings=(rows.results||[]).map(earningRecord);
+  const total=earnings.reduce((sum,e)=>sum+e.amount,0);
+  const paid=earnings.filter(e=>e.paymentStatus==="paid").reduce((sum,e)=>sum+e.amount,0);
+  return json(request,{earnings,total:Math.round(total*100)/100,
+    paid:Math.round(paid*100)/100,pending:Math.round((total-paid)*100)/100});
+}
+// markWorkerPayment original: pending/paid, paid_at solo al pagar.
+async function markEarningPayment(request,env,account,leadId){
+  const body=await request.json().catch(()=>({}));
+  const paymentStatus=String(body.paymentStatus||"");
+  if(!["pending","paid"].includes(paymentStatus))fail(400,"El estado de pago no es válido.");
+  const row=await env.DB.prepare("SELECT * FROM worker_earnings WHERE lead_id=?").bind(leadId).first();
+  if(!row)return json(request,{error:"La ganancia de este servicio todavía no existe."},404);
+  const now=new Date().toISOString();
+  await env.DB.prepare(`UPDATE worker_earnings SET payment_status=?,paid_at=?,payment_updated_by=?,updated_at=? WHERE lead_id=?`)
+    .bind(paymentStatus,paymentStatus==="paid"?now:null,account.id,now,leadId).run();
+  await writeAudit(env,account,"worker_earning.payment_status_updated","workerEarning",leadId,{paymentStatus});
+  return json(request,{ok:true,serviceId:leadId,paymentStatus});
+}
+
+// closeService original: genera la ganancia (idempotente por lead) de un
+// servicio completado con prestador asignado.
+async function closeLead(request,env,account,leadId){
+  const lead=await env.DB.prepare("SELECT id,status,service_stage,assigned_worker_uid,worker_earning,closed_at FROM leads WHERE id=?")
+    .bind(leadId).first();
+  if(!lead)return json(request,{error:"El servicio no existe."},404);
+  const existing=await env.DB.prepare("SELECT * FROM worker_earnings WHERE lead_id=?").bind(leadId).first();
+  if(existing){
+    return json(request,{ok:true,alreadyClosed:true,workerUid:existing.worker_uid,
+      amount:Number(existing.amount||0)});
+  }
+  if(lead.status!=="completed"&&lead.service_stage!=="completed"){
+    fail(409,"El servicio debe estar completado antes de generar la ganancia.");
+  }
+  if(!lead.assigned_worker_uid)fail(409,"El servicio no tiene un trabajador asignado.");
+  const amount=Math.round(Number(lead.worker_earning||0)*100)/100;
+  if(!Number.isFinite(amount)||amount<0||amount>100000)fail(400,"La ganancia del trabajador no es válida.");
+  const now=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO worker_earnings(id,lead_id,worker_uid,amount,currency,payment_status,
+    generated_at,closed_by,created_at,updated_at)
+    VALUES(?,?,?,?,'MXN','pending',?,?,?,?)`)
+    .bind(leadId,leadId,lead.assigned_worker_uid,amount,now,account.id,now,now).run();
+  await env.DB.prepare("UPDATE leads SET closed_at=?,closed_by=?,updated_at=? WHERE id=?")
+    .bind(now,account.id,now,leadId).run();
+  await writeAudit(env,account,"service.closed","service",leadId,
+    {workerUid:lead.assigned_worker_uid,amount,alreadyClosed:false});
+  return json(request,{ok:true,alreadyClosed:false,workerUid:lead.assigned_worker_uid,amount});
+}
+
+async function listLeadNotes(request,env,leadId){
+  const rows=await env.DB.prepare(`SELECT n.*,a.display_name AS author_name
+    FROM service_notes n LEFT JOIN accounts a ON a.id=n.author_id
+    WHERE n.lead_id=? ORDER BY n.created_at ASC LIMIT 200`).bind(leadId).all();
+  return json(request,{notes:(rows.results||[]).map(row=>({
+    id:row.id,authorType:row.author_type,authorName:row.author_name||null,
+    serviceStage:row.service_stage,text:row.text,visibility:row.visibility,
+    createdAt:row.created_at}))});
+}
+async function addLeadNote(request,env,account,leadId){
+  const body=await request.json().catch(()=>({}));
+  const text=String(body.text||"").trim();
+  if(text.length<2||text.length>1500)fail(400,"La nota debe tener entre 2 y 1500 caracteres.");
+  const lead=await env.DB.prepare("SELECT id,status,service_stage FROM leads WHERE id=?").bind(leadId).first();
+  if(!lead)return json(request,{error:"El servicio no existe."},404);
+  const visibility=body.visibility==="internal_shinext"?"internal_shinext":"worker";
+  const stage=lead.service_stage||(lead.status==="completed"?"completed":lead.status==="in_progress"?"started":"scheduled");
+  const id=crypto.randomUUID();
+  await env.DB.prepare(`INSERT INTO service_notes(id,lead_id,author_id,author_type,service_stage,text,visibility,created_at)
+    VALUES(?,?,?,?,?,?,?,?)`)
+    .bind(id,leadId,account.id,"collaborator",stage,text,visibility,new Date().toISOString()).run();
+  await writeAudit(env,account,"service_note.created","service",leadId,{noteId:id,visibility});
+  return json(request,{ok:true,noteId:id},201);
+}
+
+async function listIncidents(request,env){
+  const rows=await env.DB.prepare(`SELECT i.*,a.display_name AS reporter_name,
+    l.service_type,l.zone,l.requested_date,l.assigned_worker_uid
+    FROM incidents i
+    LEFT JOIN accounts a ON a.id=i.reporter_id
+    LEFT JOIN leads l ON l.id=i.lead_id
+    ORDER BY CASE i.status WHEN 'open' THEN 0 ELSE 1 END, i.created_at DESC LIMIT 200`).all();
+  return json(request,{incidents:(rows.results||[]).map(row=>({
+    id:row.id,leadId:row.lead_id,description:row.description,status:row.status,
+    reporterType:row.reporter_type,reporterName:row.reporter_name||null,
+    serviceType:row.service_type||null,zone:row.zone||null,
+    requestedDate:row.requested_date||null,createdAt:row.created_at,
+    resolvedAt:row.resolved_at||null}))});
+}
+// Resolver devuelve el servicio a la etapa previa a la incidencia.
+async function resolveIncident(request,env,account,id){
+  const incident=await env.DB.prepare("SELECT * FROM incidents WHERE id=?").bind(id).first();
+  if(!incident)return json(request,{error:"Incidencia no encontrada."},404);
+  if(incident.status!=="open")fail(409,"La incidencia ya fue resuelta.");
+  const now=new Date().toISOString();
+  await env.DB.prepare("UPDATE incidents SET status='resolved',resolved_at=?,resolved_by=?,updated_at=? WHERE id=?")
+    .bind(now,account.id,now,id).run();
+  await env.DB.prepare("UPDATE alerts SET status='resolved',updated_at=? WHERE incident_id=? AND status='open'")
+    .bind(now,id).run();
+  const lead=await env.DB.prepare("SELECT service_stage,stage_before_incident FROM leads WHERE id=?")
+    .bind(incident.lead_id).first();
+  if(lead?.service_stage==="incident"){
+    await env.DB.prepare("UPDATE leads SET service_stage=?,updated_at=? WHERE id=?")
+      .bind(lead.stage_before_incident||"scheduled",now,incident.lead_id).run();
+  }
+  await writeAudit(env,account,"service_incident.resolved","service",incident.lead_id,{incidentId:id});
+  return json(request,{ok:true,incidentId:id,status:"resolved"});
+}
+
+async function listAlerts(request,env){
+  const rows=await env.DB.prepare(`SELECT * FROM alerts
+    ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, created_at DESC LIMIT 100`).all();
+  return json(request,{alerts:(rows.results||[]).map(row=>({
+    id:row.id,type:row.type,status:row.status,priority:row.priority,
+    leadId:row.lead_id,incidentId:row.incident_id,title:row.title,
+    createdAt:row.created_at,readAt:row.read_at||null}))});
+}
+async function readAlert(request,env,account,id){
+  const alert=await env.DB.prepare("SELECT id FROM alerts WHERE id=?").bind(id).first();
+  if(!alert)return json(request,{error:"Alerta no encontrada."},404);
+  const now=new Date().toISOString();
+  await env.DB.prepare("UPDATE alerts SET read_at=COALESCE(read_at,?),read_by=?,updated_at=? WHERE id=?")
+    .bind(now,account.id,now,id).run();
+  return json(request,{ok:true,alertId:id});
+}
+
+// Indicadores del Panel: conteos reales, sin inventar nada.
+async function dashboardSummary(request,env){
+  const count=async(sql)=>{
+    const row=await env.DB.prepare(sql).first();
+    return Number(row?.n||0);
+  };
+  const [unassigned,pendingOffers,openIncidents,reportedSupplies]=await Promise.all([
+    count("SELECT COUNT(*) AS n FROM leads WHERE status='pending'"),
+    count("SELECT COUNT(*) AS n FROM offers WHERE status='pending'"),
+    count("SELECT COUNT(*) AS n FROM incidents WHERE status='open'"),
+    count("SELECT COUNT(*) AS n FROM supply_requests WHERE status='reported'"),
+  ]);
+  const alerts=await env.DB.prepare(`SELECT id,type,priority,lead_id,incident_id,title,created_at
+    FROM alerts WHERE status='open' ORDER BY created_at DESC LIMIT 20`).all();
+  return json(request,{metrics:{unassigned,pendingOffers,openIncidents,reportedSupplies},
+    alerts:(alerts.results||[]).map(row=>({id:row.id,type:row.type,priority:row.priority,
+      leadId:row.lead_id,incidentId:row.incident_id,title:row.title,createdAt:row.created_at}))});
+}
+
+
 export default {
   async fetch(request,env){
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers:cors(request)});
@@ -531,10 +876,64 @@ export default {
         if(request.method==="PATCH"&&idMatch)return await updateApplication(request,env,account,idMatch[1]);
         return json(request,{error:"Not found"},404);
       }
-      await verifyStaff(request,env);
-      if(request.method==="GET"&&url.pathname==="/leads")return await listLeads(request,env);
-      const match=url.pathname.match(/^\/leads\/([^/]+)\/status$/);
-      if(request.method==="POST"&&match)return await updateStatus(request,env,match[1]);
+      if(url.pathname.startsWith("/purchasing/")){
+        if(url.pathname==="/purchasing/supply-requests"||url.pathname.startsWith("/purchasing/supply-requests/")){
+          const account=await verifyPermission(request,env,"manage_supplies","forbidden_purchasing");
+          if(request.method==="GET"&&url.pathname==="/purchasing/supply-requests")return await listSupplyRequests(request,env);
+          const photoMatch=url.pathname.match(/^\/purchasing\/supply-requests\/([^/]+)\/photo$/);
+          if(request.method==="GET"&&photoMatch)return await downloadSupplyPhoto(request,env,photoMatch[1]);
+          const idMatch=url.pathname.match(/^\/purchasing\/supply-requests\/([^/]+)$/);
+          if(request.method==="PATCH"&&idMatch)return await updateSupplyRequest(request,env,account,idMatch[1]);
+          return json(request,{error:"Not found"},404);
+        }
+        const account=await verifyPermission(request,env,"manage_inventory","forbidden_purchasing");
+        if(request.method==="GET"&&url.pathname==="/purchasing/inventory")return await listInventory(request,env);
+        if(request.method==="POST"&&url.pathname==="/purchasing/inventory")return await createInventory(request,env,account);
+        const invMatch=url.pathname.match(/^\/purchasing\/inventory\/([^/]+)$/);
+        if(request.method==="PATCH"&&invMatch)return await updateInventory(request,env,account,invMatch[1]);
+        if(request.method==="DELETE"&&invMatch)return await deleteInventory(request,env,account,invMatch[1]);
+        if(request.method==="GET"&&url.pathname==="/purchasing/checklists")return await listChecklists(request,env);
+        if(request.method==="POST"&&url.pathname==="/purchasing/checklists")return await createChecklist(request,env,account);
+        const chkMatch=url.pathname.match(/^\/purchasing\/checklists\/([^/]+)$/);
+        if(request.method==="PATCH"&&chkMatch)return await updateChecklist(request,env,account,chkMatch[1]);
+        if(request.method==="DELETE"&&chkMatch)return await deleteChecklist(request,env,account,chkMatch[1]);
+        return json(request,{error:"Not found"},404);
+      }
+      if(url.pathname.startsWith("/accounting/")){
+        if(request.method==="GET"&&url.pathname==="/accounting/earnings"){
+          await verifyPermission(request,env,"view_financial_summary","forbidden_accounting");
+          return await listEarnings(request,env);
+        }
+        const payMatch=url.pathname.match(/^\/accounting\/earnings\/([^/]+)\/payment$/);
+        if(request.method==="POST"&&payMatch){
+          const account=await verifyPermission(request,env,"manage_payments","forbidden_accounting");
+          return await markEarningPayment(request,env,account,payMatch[1]);
+        }
+        return json(request,{error:"Not found"},404);
+      }
+      if(request.method==="GET"&&url.pathname==="/dashboard"){
+        const account=await verifySession(request,env);
+        if(account.role==="worker")throw new Error("forbidden");
+        return await dashboardSummary(request,env);
+      }
+      if(url.pathname.startsWith("/operations/")||url.pathname.startsWith("/leads")){
+        const account=await verifyPermission(request,env,"manage_services","forbidden_operations");
+        if(request.method==="GET"&&url.pathname==="/leads")return await listLeads(request,env);
+        const statusMatch=url.pathname.match(/^\/leads\/([^/]+)\/status$/);
+        if(request.method==="POST"&&statusMatch)return await updateStatus(request,env,statusMatch[1]);
+        const closeMatch=url.pathname.match(/^\/leads\/([^/]+)\/close$/);
+        if(request.method==="POST"&&closeMatch)return await closeLead(request,env,account,closeMatch[1]);
+        const notesMatch=url.pathname.match(/^\/leads\/([^/]+)\/notes$/);
+        if(request.method==="GET"&&notesMatch)return await listLeadNotes(request,env,notesMatch[1]);
+        if(request.method==="POST"&&notesMatch)return await addLeadNote(request,env,account,notesMatch[1]);
+        if(request.method==="GET"&&url.pathname==="/operations/incidents")return await listIncidents(request,env);
+        const incidentMatch=url.pathname.match(/^\/operations\/incidents\/([^/]+)\/resolve$/);
+        if(request.method==="POST"&&incidentMatch)return await resolveIncident(request,env,account,incidentMatch[1]);
+        if(request.method==="GET"&&url.pathname==="/operations/alerts")return await listAlerts(request,env);
+        const alertMatch=url.pathname.match(/^\/operations\/alerts\/([^/]+)\/read$/);
+        if(request.method==="POST"&&alertMatch)return await readAlert(request,env,account,alertMatch[1]);
+        return json(request,{error:"Not found"},404);
+      }
       return json(request,{error:"Not found"},404);
     }catch(error){
       const message=String(error?.message||error);
@@ -543,6 +942,9 @@ export default {
       if(message==="forbidden")return json(request,{error:"No autorizado."},403);
       if(message==="forbidden_content")return json(request,{error:"No puedes administrar contenido."},403);
       if(message==="forbidden_recruitment")return json(request,{error:"No puedes revisar solicitudes de prestadores."},403);
+      if(message==="forbidden_purchasing")return json(request,{error:"No puedes administrar compras e insumos."},403);
+      if(message==="forbidden_accounting")return json(request,{error:"No puedes ver la contabilidad."},403);
+      if(message==="forbidden_operations")return json(request,{error:"No tienes acceso a Operaciones."},403);
       if(error?.status)return json(request,{error:message},error.status);
       return json(request,{error:"No se pudo completar la operación."},500);
     }

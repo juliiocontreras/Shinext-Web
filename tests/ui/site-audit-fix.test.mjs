@@ -20,8 +20,10 @@ test("la config de Firebase inválida se traduce a error humano, nunca JSON crud
   assert.match(firebaseClient, /catch \{\s*\n?\s*throw new FirebaseUnavailableError/);
   assert.match(firebaseClient, /apiKey" in parsed/);
   assert.doesNotMatch(firebaseClient, /return \(await response\.json\(\)\) as FirebaseConfig/);
-  assert.match(portalTs, /JSON\\\.parse\|unexpected character/);
-  assert.match(portalTs, /Firebase no está configurado en este despliegue/);
+  // Fase 4: el portal ya no inicializa Firebase; el error humano viene
+  // del cliente propio (auth-client) y nunca llega JSON crudo.
+  assert.doesNotMatch(portalTs, /from "firebase\//);
+  assert.doesNotMatch(portalTs, /getFirebase/);
 });
 
 // Los divs de carga a pantalla completa no tenían padding: el mensaje
