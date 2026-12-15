@@ -18,21 +18,23 @@ test("worker portal keeps the official Shinext brand asset", () => {
 });
 
 test("portal guard requires worker role and active profile", () => {
-  assert.match(portalJs, /token\.claims\.role !== "worker"/);
-  assert.match(portalJs, /worker\.active !== true/);
+  // Fase 1 migración: guard con sesión propia (shinext-auth), no claims
+  // de Firebase. La cuenta activa la valida el servidor en cada Worker.
+  assert.match(portalJs, /account\.role !== "worker"/);
+  assert.match(portalJs, /await currentAccount\(\)/);
   assert.match(portalJs, /window\.location\.replace\("\/portal\/login\.html"\)/);
 });
 
 test("login uses email and password authentication", () => {
   assert.match(loginHtml, /type="email"/);
   assert.match(loginHtml, /type="password"/);
-  assert.match(portalJs, /signInWithEmailAndPassword/);
+  assert.match(portalJs, /await login\(email, password\)/);
 });
 
 test("portal connects worker offers to callable accept/reject flow", () => {
   assert.match(portalJs, /sparkSafeCallable\(services\.functions, "respondToOffer"\)/);
   assert.match(portalJs, /const invoke = httpsCallable<.+>\(functions, name\)/);
-  assert.match(portalJs, /where\("workerUid", "==", user\.uid\)/);
+  assert.match(portalJs, /where\("workerUid", "==", firebaseUser\.uid\)/);
   assert.match(portalJs, /data-offer-action="accept"/);
   assert.match(portalJs, /data-offer-action="reject"/);
 });
@@ -57,8 +59,8 @@ test("confirmed services expose note and incident actions", () => {
 
 
 test("worker earnings dashboard reads only worker-owned earnings and renders payment state", () => {
-  assert.match(portalJs, /collection\(db, "workerEarnings"\)/);
-  assert.match(portalJs, /where\("workerUid", "==", user\.uid\)/);
+  assert.match(portalJs, /collection\(services.db, "workerEarnings"\)/);
+  assert.match(portalJs, /where\("workerUid", "==", firebaseUser\.uid\)/);
   assert.match(portalJs, /paymentStatus === "paid"/);
   assert.match(portalJs, /#earning-total/);
   assert.match(portalJs, /#earning-pending/);
@@ -73,7 +75,7 @@ test("worker supply form connects categories, callable workflow and optional pho
   assert.match(portalJs, /sparkSafeCallable\(services\.functions, "createSupplyRequest"\)/);
   assert.match(portalJs, /sparkSafeCallable\(services\.functions, "updateSupplyRequest"\)/);
   assert.match(portalJs, /uploadBytes/);
-  assert.match(portalJs, /collection\(db, "supplyRequests"\)/);
+  assert.match(portalJs, /collection\(services.db, "supplyRequests"\)/);
 });
 
 

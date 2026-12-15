@@ -1,4 +1,3 @@
-const PROJECT_ID="shinex-e0c1f";
 const ALLOWED_ORIGINS=new Set([
   "https://shinext.site","https://www.shinext.site","https://shinext.pages.dev","https://shinex-e0c1f.web.app",
   "http://localhost:5000","http://127.0.0.1:5000"
@@ -30,42 +29,60 @@ function normalizeZone(value){return clean(value).toLowerCase().normalize("NFD")
 // si cambia aquí, cambia en los tres sitios.
 const ZONES=["Centro","Norte","Sur","Oriente","Poniente","Ramos Arizpe","Arteaga"];
 function isZone(value){return ZONES.some(zone=>normalizeZone(zone)===normalizeZone(value));}
-function b64bytes(input){const b=input.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-input.length%4)%4);return Uint8Array.from(atob(b),c=>c.charCodeAt(0));}
 
-let jwksCache=null,jwksExpires=0;
-async function verifyWorker(request){
+// Verificación de sesión propia (migración fuera de Firebase, fase 1):
+// JWT HS256 firmado por shinext-auth con AUTH_JWT_SECRET (mismo secreto en
+// auth/admin/provider) + cuenta existente y activa en D1. El rol
+// autoritativo es el de la base. Esta función se duplica en
+// shinext-admin.js y shinext-provider.js: si cambia aquí, cambia en ambos.
+function b64urlDecode(input){const b=input.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-input.length%4)%4);return Uint8Array.from(atob(b),c=>c.charCodeAt(0));}
+async function verifySession(request,env){
   const auth=request.headers.get("Authorization")||"";
   if(!auth.startsWith("Bearer "))throw new Error("unauthenticated");
   const parts=auth.slice(7).split(".");
   if(parts.length!==3)throw new Error("unauthenticated");
-  const header=JSON.parse(new TextDecoder().decode(b64bytes(parts[0])));
-  const payload=JSON.parse(new TextDecoder().decode(b64bytes(parts[1])));
-  if(header.alg!=="RS256"||!header.kid)throw new Error("unauthenticated");
-  if(!jwksCache||Date.now()>jwksExpires){
-    const response=await fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com");
-    if(!response.ok)throw new Error("unauthenticated");
-    jwksCache=await response.json();
-    jwksExpires=Date.now()+3600000;
-  }
-  const jwk=(jwksCache.keys||[]).find(key=>key.kid===header.kid);
-  if(!jwk)throw new Error("unauthenticated");
-  const key=await crypto.subtle.importKey("jwk",jwk,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
-  const valid=await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,b64bytes(parts[2]),new TextEncoder().encode(parts[0]+"."+parts[1]));
+  let header,payload;
+  try{
+    header=JSON.parse(new TextDecoder().decode(b64urlDecode(parts[0])));
+    payload=JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1])));
+  }catch{throw new Error("unauthenticated");}
+  if(header.alg==="RS256")throw new Error("legacy_session");
+  if(header.alg!=="HS256")throw new Error("unauthenticated");
+  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(env.AUTH_JWT_SECRET),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
+  const valid=await crypto.subtle.verify("HMAC",key,b64urlDecode(parts[2]),new TextEncoder().encode(parts[0]+"."+parts[1]));
   const now=Math.floor(Date.now()/1000);
-  if(!valid||payload.aud!==PROJECT_ID||payload.iss!=="https://securetoken.google.com/"+PROJECT_ID||payload.exp<=now)throw new Error("unauthenticated");
-  if(payload.role!=="worker")throw new Error("forbidden");
-  return payload;
+  if(!valid||payload.iss!=="shinext-auth"||!payload.sub||payload.exp<=now)throw new Error("unauthenticated");
+  const account=await env.DB.prepare("SELECT id,email,role,display_name,active FROM accounts WHERE id=?").bind(payload.sub).first();
+  if(!account||account.active!==1)throw new Error("unauthenticated");
+  return account;
+}
+
+async function verifyWorker(request,env){
+  const account=await verifySession(request,env);
+  if(account.role!=="worker")throw new Error("forbidden");
+  return account;
 }
 
 async function saveProfile(request,env,user){
   const body=await request.json();
-  const uid=user.user_id||user.sub;
-  const mode=body.serviceMode==="shinext_partner"?"shinext_partner":"independent";
-  const zone=clean(body.zone,120);
+  const uid=user.id;
+  // Actualización parcial (fase 1 de la migración): solo se tocan los
+  // campos que vienen en el cuerpo. El portal ya no conoce zona/modo
+  // desde Firestore y no debe pisar lo que Reclutamiento registre en la
+  // fase 3; al crear la fila se usan valores por defecto.
+  const existing=await env.DB.prepare("SELECT uid,display_name,zone,service_mode,service_types,lat,lon FROM providers WHERE uid=?").bind(uid).first();
+  const displayName=body.displayName!==undefined?clean(body.displayName,120):(existing?.display_name||"");
+  const zone=body.zone!==undefined?clean(body.zone,120):(existing?.zone||"");
   if(zone&&!isZone(zone)){
     return json(request,{error:"Elige una zona válida."},400);
   }
-  const types=Array.isArray(body.serviceTypes)?body.serviceTypes.filter(value=>["home","airbnb","office","commerce","industrial","all"].includes(value)).slice(0,6):["all"];
+  const mode=body.serviceMode!==undefined
+    ?(body.serviceMode==="shinext_partner"?"shinext_partner":"independent")
+    :(existing?.service_mode||"independent");
+  const types=body.serviceTypes!==undefined&&Array.isArray(body.serviceTypes)
+    ?body.serviceTypes.filter(value=>["home","airbnb","office","commerce","industrial","all"].includes(value)).slice(0,6)
+    :null;
+  const serviceTypes=types&&types.length?JSON.stringify(types):(existing?.service_types||'["all"]');
   // lat/lon opcionales: solo se guardan si vienen válidos; si el prestador
   // los borra (null explícito) se limpian, si no vienen no se tocan.
   const hasCoords=body.lat!==undefined||body.lon!==undefined;
@@ -73,38 +90,25 @@ async function saveProfile(request,env,user){
   if(hasCoords&&body.lat!==null&&body.lon!==null&&!coordsValid){
     return json(request,{error:"Ubicación fuera del área de servicio."},400);
   }
-  const lat=coordsValid?Number(body.lat):body.lat===null?null:undefined;
-  const lon=coordsValid?Number(body.lon):body.lon===null?null:undefined;
-  if(lat===undefined){
-    await env.DB.prepare(`INSERT INTO providers(uid,display_name,zone,service_mode,service_types,active,rating,weekly_load,updated_at)
-      VALUES(?,?,?,?,?,1,5,0,?)
-      ON CONFLICT(uid) DO UPDATE SET
-        display_name=excluded.display_name,
-        zone=excluded.zone,
-        service_mode=excluded.service_mode,
-        service_types=excluded.service_types,
-        active=1,
-        updated_at=excluded.updated_at`)
-      .bind(uid,clean(body.displayName,120),zone,mode,JSON.stringify(types),new Date().toISOString()).run();
-  }else{
-    await env.DB.prepare(`INSERT INTO providers(uid,display_name,zone,service_mode,service_types,active,rating,weekly_load,updated_at,lat,lon)
-      VALUES(?,?,?,?,?,1,5,0,?,?,?)
-      ON CONFLICT(uid) DO UPDATE SET
-        display_name=excluded.display_name,
-        zone=excluded.zone,
-        service_mode=excluded.service_mode,
-        service_types=excluded.service_types,
-        active=1,
-        lat=excluded.lat,
-        lon=excluded.lon,
-        updated_at=excluded.updated_at`)
-      .bind(uid,clean(body.displayName,120),zone,mode,JSON.stringify(types),new Date().toISOString(),lat,lon).run();
-  }
+  const lat=coordsValid?Number(body.lat):body.lat===null?null:(existing?.lat??null);
+  const lon=coordsValid?Number(body.lon):body.lon===null?null:(existing?.lon??null);
+  await env.DB.prepare(`INSERT INTO providers(uid,display_name,zone,service_mode,service_types,active,rating,weekly_load,updated_at,lat,lon)
+    VALUES(?,?,?,?,?,1,5,0,?,?,?)
+    ON CONFLICT(uid) DO UPDATE SET
+      display_name=excluded.display_name,
+      zone=excluded.zone,
+      service_mode=excluded.service_mode,
+      service_types=excluded.service_types,
+      active=1,
+      lat=excluded.lat,
+      lon=excluded.lon,
+      updated_at=excluded.updated_at`)
+    .bind(uid,displayName,zone,mode,serviceTypes,new Date().toISOString(),lat,lon).run();
   return json(request,{ok:true,hasLocation:lat!=null});
 }
 
 async function saveAvailability(request,env,user){
-  const uid=user.user_id||user.sub;
+  const uid=user.id;
   const body=await request.json();
   const slots=Array.isArray(body.slots)?body.slots.slice(0,40):[];
   await env.DB.prepare("DELETE FROM provider_availability WHERE provider_uid=?").bind(uid).run();
@@ -119,7 +123,7 @@ async function saveAvailability(request,env,user){
 }
 
 async function getProfileSummary(request,env,user){
-  const uid=user.user_id||user.sub;
+  const uid=user.id;
   const profile=await env.DB.prepare("SELECT rating,completed_services,service_mode,zone,lat,lon FROM providers WHERE uid=?").bind(uid).first();
   return json(request,{
     rating:Number(profile?.rating||0),
@@ -133,7 +137,7 @@ async function getProfileSummary(request,env,user){
 }
 
 async function listOffers(request,env,user){
-  const uid=user.user_id||user.sub;
+  const uid=user.id;
   const rows=await env.DB.prepare(`SELECT
     o.id,o.status,o.rank,o.score,o.client_price,o.commission_rate,o.worker_earning,
     l.id AS lead_id,l.service_type,l.cleaning_level,l.zone,l.requested_date,l.time_window,
@@ -146,7 +150,7 @@ async function listOffers(request,env,user){
 }
 
 async function respondOffer(request,env,user,offerId){
-  const uid=user.user_id||user.sub;
+  const uid=user.id;
   const body=await request.json();
   const decision=body.decision==="accept"?"accept":body.decision==="reject"?"reject":"";
   if(!decision)return json(request,{error:"Respuesta inválida."},400);
@@ -182,16 +186,17 @@ export default {
     const url=new URL(request.url);
     try{
       if(request.method==="GET"&&url.pathname==="/health")return json(request,{ok:true,service:"shinext-provider"});
-      const user=await verifyWorker(request);
-      if(request.method==="GET"&&url.pathname==="/me")return getProfileSummary(request,env,user);
-      if(request.method==="POST"&&url.pathname==="/profile")return saveProfile(request,env,user);
-      if(request.method==="POST"&&url.pathname==="/availability")return saveAvailability(request,env,user);
-      if(request.method==="GET"&&url.pathname==="/offers")return listOffers(request,env,user);
+      const user=await verifyWorker(request,env);
+      if(request.method==="GET"&&url.pathname==="/me")return await getProfileSummary(request,env,user);
+      if(request.method==="POST"&&url.pathname==="/profile")return await saveProfile(request,env,user);
+      if(request.method==="POST"&&url.pathname==="/availability")return await saveAvailability(request,env,user);
+      if(request.method==="GET"&&url.pathname==="/offers")return await listOffers(request,env,user);
       const match=url.pathname.match(/^\/offers\/([^/]+)\/respond$/);
-      if(request.method==="POST"&&match)return respondOffer(request,env,user,match[1]);
+      if(request.method==="POST"&&match)return await respondOffer(request,env,user,match[1]);
       return json(request,{error:"Not found"},404);
     }catch(error){
       const message=String(error?.message||error);
+      if(message==="legacy_session")return json(request,{error:"Tu sesión anterior ya no es válida. Inicia sesión de nuevo.",code:"legacy_session"},401);
       if(message==="unauthenticated")return json(request,{error:"Inicia sesión."},401);
       if(message==="forbidden")return json(request,{error:"No autorizado."},403);
       return json(request,{error:"No se pudo completar la operación."},500);

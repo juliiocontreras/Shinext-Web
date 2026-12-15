@@ -1,0 +1,905 @@
+// Shinext Auth: acceso propio en Cloudflare (migración fuera de Firebase,
+// fase 1, 2026-12-15). Reemplaza Firebase Authentication para el Portal
+// del prestador y el CRM: correo/contraseña (PBKDF2-HMAC-SHA256, 100k
+// iteraciones — límite práctico de Workers, mismo criterio que Kamikaze),
+// JWT HS256 corto (30 min) + refresh token rotativo hasheado en D1
+// (revocable, con detección de reuso), recuperación y bienvenida por
+// correo (Resend) con token de un solo uso hasheado.
+//
+// Roles y permisos equivalentes a los de Firebase (functions/src/auth):
+// 7 roles, 13 permisos, overrides grant/revoke por cuenta. Director
+// siempre puede todo (se resuelve la inconsistencia reglas/Functions a
+// favor de una sola implementación: esta).
+//
+// Secretos del Worker (nunca en código):
+//   AUTH_JWT_SECRET   firma de JWT; el MISMO valor va en shinext-admin y
+//                     shinext-provider para verificar.
+//   RESEND_API_KEY    envío de correos de fijar/restablecer contraseña.
+//   BOOTSTRAP_SECRET  solo para crear la primera cuenta director; el
+//                     endpoint muere en cuanto existe una cuenta.
+// Variables:
+//   MAIL_FROM         remitente, p. ej. "Shinext <no-reply@tapmarketing.site>"
+//                     (shinext.site aún no está verificado en Resend).
+//   SITE_URL          base para enlaces, por defecto https://shinext.site
+//   RESEND_API_BASE   por defecto https://api.resend.com (pruebas locales
+//                     apuntan a un mock; en producción no se define).
+//
+// Esquema D1: cloudflare/schema-auth.sql (aplicado 2026-12-15).
+
+const ALLOWED_ORIGINS = new Set([
+  "https://shinext.site",
+  "https://www.shinext.site",
+  "https://shinext.pages.dev",
+  "http://localhost:5000",
+  "http://127.0.0.1:5000",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+]);
+
+const ROLES = [
+  "director",
+  "recruitment",
+  "operations",
+  "accounting",
+  "purchasing",
+  "sales",
+  "worker",
+];
+
+const PERMISSIONS = [
+  "manage_users",
+  "manage_roles",
+  "view_audit",
+  "review_applications",
+  "approve_applications",
+  "view_workers",
+  "manage_services",
+  "view_financial_summary",
+  "manage_payments",
+  "manage_supplies",
+  "manage_inventory",
+  "manage_sales",
+  "manage_content",
+];
+
+const ROLE_PERMISSIONS = {
+  director: new Set(PERMISSIONS),
+  recruitment: new Set(["review_applications", "approve_applications", "view_workers"]),
+  operations: new Set(["view_workers", "manage_services"]),
+  accounting: new Set(["view_financial_summary", "manage_payments"]),
+  purchasing: new Set(["manage_supplies", "manage_inventory"]),
+  sales: new Set(["manage_sales"]),
+  worker: new Set(),
+};
+
+const PBKDF2_ITERATIONS = 100000;
+const ACCESS_TTL_SECONDS = 30 * 60;
+const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const RESET_TTL_MS = 60 * 60 * 1000;
+const WELCOME_TTL_MS = 72 * 60 * 60 * 1000;
+const MIN_PASSWORD_LENGTH = 8;
+
+function cors(request) {
+  const origin = request.headers.get("Origin") || "";
+  return {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": ALLOWED_ORIGINS.has(origin) ? origin : "https://shinext.site",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Bootstrap-Secret",
+    "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS",
+    "Vary": "Origin",
+  };
+}
+function json(request, body, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: cors(request) });
+}
+function clean(value, max = 200) {
+  return String(value ?? "").trim().slice(0, max);
+}
+function normalizeEmail(value) {
+  return clean(value, 254).toLowerCase();
+}
+function isEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+function nowIso() {
+  return new Date().toISOString();
+}
+
+// ---------------------------------------------------------------------------
+// Codificación y criptografía (WebCrypto, sin dependencias).
+// ---------------------------------------------------------------------------
+
+function b64urlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function b64urlDecode(input) {
+  const b64 = input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4);
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+function randomToken(bytes = 32) {
+  return b64urlEncode(crypto.getRandomValues(new Uint8Array(bytes)));
+}
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function timingSafeEqual(a, b) {
+  const left = new TextEncoder().encode(String(a));
+  const right = new TextEncoder().encode(String(b));
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) diff |= left[i] ^ right[i];
+  return diff === 0;
+}
+
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ITERATIONS },
+    key,
+    256,
+  );
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${b64urlEncode(salt)}$${b64urlEncode(new Uint8Array(bits))}`;
+}
+
+async function verifyPassword(password, stored) {
+  const parts = String(stored || "").split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2") return false;
+  const iterations = Number(parts[1]);
+  if (!Number.isFinite(iterations) || iterations < 1) return false;
+  const salt = b64urlDecode(parts[2]);
+  const expected = b64urlDecode(parts[3]);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    key,
+    expected.length * 8,
+  );
+  const actual = new Uint8Array(bits);
+  if (actual.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < actual.length; i += 1) diff |= actual[i] ^ expected[i];
+  return diff === 0;
+}
+
+// Hash señuelo para igualar tiempos cuando el correo no existe: el login
+// tarda lo mismo exista o no la cuenta (no se revela qué correos existen).
+const DUMMY_HASH =
+  "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+async function signJwt(env, account) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64urlEncode(new TextEncoder().encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const payload = b64urlEncode(
+    new TextEncoder().encode(
+      JSON.stringify({
+        iss: "shinext-auth",
+        sub: account.id,
+        email: account.email,
+        name: account.display_name || "",
+        role: account.role,
+        iat: now,
+        exp: now + ACCESS_TTL_SECONDS,
+      }),
+    ),
+  );
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.AUTH_JWT_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
+  return `${header}.${payload}.${b64urlEncode(new Uint8Array(signature))}`;
+}
+
+/** Verifica el JWT propio. Lanza "unauthenticated" o "legacy_session". */
+async function verifyJwt(env, request) {
+  const auth = request.headers.get("Authorization") || "";
+  if (!auth.startsWith("Bearer ")) throw new Error("unauthenticated");
+  const parts = auth.slice(7).split(".");
+  if (parts.length !== 3) throw new Error("unauthenticated");
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[0])));
+    payload = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1])));
+  } catch {
+    throw new Error("unauthenticated");
+  }
+  // Token de la época Firebase (RS256): sesión anterior, mensaje claro.
+  if (header.alg === "RS256") throw new Error("legacy_session");
+  if (header.alg !== "HS256") throw new Error("unauthenticated");
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.AUTH_JWT_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const valid = await crypto.subtle.verify(
+    "HMAC",
+    key,
+    b64urlDecode(parts[2]),
+    new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
+  );
+  const now = Math.floor(Date.now() / 1000);
+  if (!valid || payload.iss !== "shinext-auth" || !payload.sub || payload.exp <= now) {
+    throw new Error("unauthenticated");
+  }
+  return payload;
+}
+
+/**
+ * Sesión válida = JWT propio + cuenta existente y activa en D1. El rol
+ * autoritativo es el de la base (un cambio de rol o una baja aplican de
+ * inmediato, sin esperar a que expire el JWT).
+ */
+async function requireAccount(env, request) {
+  const payload = await verifyJwt(env, request);
+  const account = await env.DB.prepare(
+    "SELECT id,email,role,display_name,active FROM accounts WHERE id=?",
+  )
+    .bind(payload.sub)
+    .first();
+  if (!account || account.active !== 1) throw new Error("unauthenticated");
+  return account;
+}
+
+async function effectivePermissions(env, account) {
+  if (account.role === "director") return [...PERMISSIONS];
+  const rows = await env.DB.prepare(
+    "SELECT permission,kind FROM permission_overrides WHERE account_id=?",
+  )
+    .bind(account.id)
+    .all();
+  const granted = new Set(ROLE_PERMISSIONS[account.role] || []);
+  for (const row of rows.results || []) {
+    if (row.kind === "grant") granted.add(row.permission);
+    if (row.kind === "revoke") granted.delete(row.permission);
+  }
+  return PERMISSIONS.filter((permission) => granted.has(permission));
+}
+
+async function publicAccount(env, account) {
+  const rows = await env.DB.prepare(
+    "SELECT permission,kind FROM permission_overrides WHERE account_id=?",
+  )
+    .bind(account.id)
+    .all();
+  const grants = [];
+  const revokes = [];
+  for (const row of rows.results || []) {
+    if (row.kind === "grant") grants.push(row.permission);
+    if (row.kind === "revoke") revokes.push(row.permission);
+  }
+  return {
+    id: account.id,
+    email: account.email,
+    role: account.role,
+    displayName: account.display_name || "",
+    active: account.active === 1,
+    permissions: await effectivePermissions(env, account),
+    permissionGrants: grants,
+    permissionRevokes: revokes,
+  };
+}
+
+async function audit(env, action, actor, targetType, targetId, metadata) {
+  try {
+    await env.DB.prepare(
+      "INSERT INTO audit_log(id,action,actor_id,actor_role,target_type,target_id,metadata,created_at) VALUES(?,?,?,?,?,?,?,?)",
+    )
+      .bind(
+        crypto.randomUUID(),
+        action,
+        actor?.id ?? null,
+        actor?.role ?? null,
+        targetType ?? null,
+        targetId ?? null,
+        metadata ? JSON.stringify(metadata) : null,
+        nowIso(),
+      )
+      .run();
+  } catch {
+    // La auditoría nunca debe tumbar la operación principal.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rate-limit por ventana fija en D1 (login y recuperación).
+// ---------------------------------------------------------------------------
+
+async function attemptCount(env, key, windowMs) {
+  const row = await env.DB.prepare("SELECT window_start,count FROM auth_attempts WHERE key=?")
+    .bind(key)
+    .first();
+  if (!row) return 0;
+  if (Date.now() - Date.parse(row.window_start) > windowMs) return 0;
+  return Number(row.count || 0);
+}
+
+async function recordAttempt(env, key, windowMs) {
+  const row = await env.DB.prepare("SELECT window_start,count FROM auth_attempts WHERE key=?")
+    .bind(key)
+    .first();
+  if (!row || Date.now() - Date.parse(row.window_start) > windowMs) {
+    await env.DB.prepare(
+      "INSERT INTO auth_attempts(key,window_start,count) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET window_start=excluded.window_start,count=1",
+    )
+      .bind(key, nowIso())
+      .run();
+    return 1;
+  }
+  const next = Number(row.count || 0) + 1;
+  await env.DB.prepare("UPDATE auth_attempts SET count=? WHERE key=?").bind(next, key).run();
+  return next;
+}
+
+async function clearAttempts(env, key) {
+  await env.DB.prepare("DELETE FROM auth_attempts WHERE key=?").bind(key).run();
+}
+
+function clientIp(request) {
+  return request.headers.get("CF-Connecting-IP") || "unknown";
+}
+
+// ---------------------------------------------------------------------------
+// Sesiones (refresh rotativo) y tokens de contraseña.
+// ---------------------------------------------------------------------------
+
+async function issueSession(env, account) {
+  const refreshToken = randomToken(32);
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO refresh_tokens(id,account_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)",
+  )
+    .bind(
+      id,
+      account.id,
+      await sha256Hex(refreshToken),
+      new Date(Date.now() + REFRESH_TTL_MS).toISOString(),
+      nowIso(),
+    )
+    .run();
+  return {
+    accessToken: await signJwt(env, account),
+    refreshToken,
+    expiresIn: ACCESS_TTL_SECONDS,
+  };
+}
+
+async function revokeAllSessions(env, accountId) {
+  await env.DB.prepare(
+    "UPDATE refresh_tokens SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL",
+  )
+    .bind(nowIso(), accountId)
+    .run();
+}
+
+async function createPasswordToken(env, accountId, purpose) {
+  const token = randomToken(32);
+  const ttl = purpose === "welcome" ? WELCOME_TTL_MS : RESET_TTL_MS;
+  // Un enlace nuevo invalida los anteriores sin usar de la misma cuenta.
+  await env.DB.prepare(
+    "UPDATE password_reset_tokens SET used_at=? WHERE account_id=? AND used_at IS NULL",
+  )
+    .bind(nowIso(), accountId)
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO password_reset_tokens(id,account_id,token_hash,purpose,expires_at,created_at) VALUES(?,?,?,?,?,?)",
+  )
+    .bind(
+      crypto.randomUUID(),
+      accountId,
+      await sha256Hex(token),
+      purpose,
+      new Date(Date.now() + ttl).toISOString(),
+      nowIso(),
+    )
+    .run();
+  return token;
+}
+
+// ---------------------------------------------------------------------------
+// Correo por Resend. Si falta la llave o Resend falla, se registra en
+// auditoría y la respuesta al usuario sigue siendo genérica.
+// ---------------------------------------------------------------------------
+
+async function sendPasswordEmail(env, account, token, purpose) {
+  const siteUrl = clean(env.SITE_URL, 200) || "https://shinext.site";
+  const link = `${siteUrl}/restablecer/?token=${encodeURIComponent(token)}`;
+  const welcome = purpose === "welcome";
+  const subject = welcome
+    ? "Tu cuenta de Shinext está lista: fija tu contraseña"
+    : "Restablece tu contraseña de Shinext";
+  const intro = welcome
+    ? "Ya tienes cuenta en Shinext. Fija tu contraseña para entrar:"
+    : "Pediste restablecer tu contraseña de Shinext. Elige una nueva aquí:";
+  const validity = welcome
+    ? "El enlace vence en 72 horas y solo puede usarse una vez."
+    : "El enlace vence en 1 hora y solo puede usarse una vez.";
+  const text = [
+    intro,
+    "",
+    link,
+    "",
+    validity,
+    "Si no reconoces este correo, ignóralo: tu cuenta sigue igual.",
+    "",
+    "Shinext · Limpieza profesional en Saltillo",
+  ].join("\n");
+  const html = `<p>${intro}</p><p><a href="${link}">Fijar mi contraseña</a></p><p>${validity}</p><p>Si no reconoces este correo, ignóralo: tu cuenta sigue igual.</p><p>Shinext · Limpieza profesional en Saltillo</p>`;
+
+  if (!env.RESEND_API_KEY) {
+    await audit(env, "auth.email_skipped", null, "account", account.id, {
+      reason: "missing_resend_key",
+      purpose,
+    });
+    return false;
+  }
+  const base = clean(env.RESEND_API_BASE, 200) || "https://api.resend.com";
+  try {
+    const response = await fetch(`${base}/emails`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      },
+      body: JSON.stringify({
+        from: clean(env.MAIL_FROM, 200) || "Shinext <no-reply@tapmarketing.site>",
+        to: account.email,
+        subject,
+        text,
+        html,
+      }),
+    });
+    if (!response.ok) {
+      await audit(env, "auth.email_failed", null, "account", account.id, {
+        status: response.status,
+        purpose,
+      });
+      return false;
+    }
+    return true;
+  } catch {
+    await audit(env, "auth.email_failed", null, "account", account.id, { purpose });
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Endpoints.
+// ---------------------------------------------------------------------------
+
+async function readBody(request) {
+  try {
+    const body = await request.json();
+    return body && typeof body === "object" ? body : {};
+  } catch {
+    return {};
+  }
+}
+
+async function login(request, env) {
+  const body = await readBody(request);
+  const email = normalizeEmail(body.email);
+  const password = String(body.password ?? "");
+  const ip = clientIp(request);
+  const emailKey = `login:email:${email}`;
+  const ipKey = `login:ip:${ip}`;
+  const windowMs = 15 * 60 * 1000;
+  if (
+    (await attemptCount(env, emailKey, windowMs)) >= 10 ||
+    (await attemptCount(env, ipKey, windowMs)) >= 30
+  ) {
+    return json(request, { error: "Demasiados intentos. Espera unos minutos y vuelve a intentar." }, 429);
+  }
+
+  const account = isEmail(email)
+    ? await env.DB.prepare(
+        "SELECT id,email,password_hash,role,display_name,active FROM accounts WHERE email=?",
+      )
+        .bind(email)
+        .first()
+    : null;
+  // Siempre se verifica un hash (real o señuelo) para no filtrar existencia.
+  const passwordOk = await verifyPassword(password, account?.password_hash || DUMMY_HASH);
+  if (!account || account.active !== 1 || !passwordOk) {
+    await recordAttempt(env, emailKey, windowMs);
+    await recordAttempt(env, ipKey, windowMs);
+    return json(request, { error: "Correo o contraseña incorrectos." }, 401);
+  }
+
+  await clearAttempts(env, emailKey);
+  await env.DB.prepare("UPDATE accounts SET last_login_at=? WHERE id=?")
+    .bind(nowIso(), account.id)
+    .run();
+  const session = await issueSession(env, account);
+  return json(request, { ...session, account: await publicAccount(env, account) });
+}
+
+async function refresh(request, env) {
+  const body = await readBody(request);
+  const token = clean(body.refreshToken, 200);
+  if (!token) return json(request, { error: "Inicia sesión." }, 401);
+  const row = await env.DB.prepare(
+    "SELECT id,account_id,expires_at,revoked_at FROM refresh_tokens WHERE token_hash=?",
+  )
+    .bind(await sha256Hex(token))
+    .first();
+  if (!row) return json(request, { error: "Inicia sesión." }, 401);
+  if (row.revoked_at) {
+    // Reuso de un refresh ya rotado/revocado: posible robo, se cierran
+    // todas las sesiones de la cuenta.
+    await revokeAllSessions(env, row.account_id);
+    await audit(env, "auth.refresh_reuse", { id: row.account_id }, "account", row.account_id, null);
+    return json(request, { error: "Tu sesión se cerró por seguridad. Inicia sesión de nuevo." }, 401);
+  }
+  if (Date.parse(row.expires_at) <= Date.now()) {
+    return json(request, { error: "Inicia sesión." }, 401);
+  }
+  const account = await env.DB.prepare(
+    "SELECT id,email,role,display_name,active FROM accounts WHERE id=?",
+  )
+    .bind(row.account_id)
+    .first();
+  if (!account || account.active !== 1) {
+    return json(request, { error: "Inicia sesión." }, 401);
+  }
+  const session = await issueSession(env, account);
+  await env.DB.prepare("UPDATE refresh_tokens SET revoked_at=?,replaced_by=? WHERE id=?")
+    .bind(nowIso(), await sha256Hex(session.refreshToken), row.id)
+    .run();
+  return json(request, { ...session, account: await publicAccount(env, account) });
+}
+
+async function logout(request, env) {
+  const body = await readBody(request);
+  const token = clean(body.refreshToken, 200);
+  if (token) {
+    await env.DB.prepare(
+      "UPDATE refresh_tokens SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL",
+    )
+      .bind(nowIso(), await sha256Hex(token))
+      .run();
+  }
+  return json(request, { ok: true });
+}
+
+async function forgot(request, env) {
+  const body = await readBody(request);
+  const email = normalizeEmail(body.email);
+  const ip = clientIp(request);
+  const windowMs = 60 * 60 * 1000;
+  const generic = {
+    ok: true,
+    message:
+      "Si el correo tiene cuenta en Shinext, te enviamos un enlace para restablecer tu contraseña. Revisa tu bandeja y spam.",
+  };
+  const limited =
+    (await attemptCount(env, `forgot:email:${email}`, windowMs)) >= 5 ||
+    (await attemptCount(env, `forgot:ip:${ip}`, windowMs)) >= 20;
+  await recordAttempt(env, `forgot:email:${email}`, windowMs);
+  await recordAttempt(env, `forgot:ip:${ip}`, windowMs);
+  if (limited || !isEmail(email)) return json(request, generic);
+
+  const account = await env.DB.prepare("SELECT id,email,display_name,active FROM accounts WHERE email=?")
+    .bind(email)
+    .first();
+  if (account && account.active === 1) {
+    const token = await createPasswordToken(env, account.id, "reset");
+    await sendPasswordEmail(env, account, token, "reset");
+    await audit(env, "auth.password_reset_requested", null, "account", account.id, null);
+  }
+  return json(request, generic);
+}
+
+async function resetPassword(request, env) {
+  const body = await readBody(request);
+  const token = clean(body.token, 200);
+  const password = String(body.password ?? "");
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return json(
+      request,
+      { error: `La contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.` },
+      400,
+    );
+  }
+  if (!token) return json(request, { error: "El enlace no es válido. Pide uno nuevo." }, 400);
+  const row = await env.DB.prepare(
+    "SELECT id,account_id,purpose,expires_at,used_at FROM password_reset_tokens WHERE token_hash=?",
+  )
+    .bind(await sha256Hex(token))
+    .first();
+  if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now()) {
+    return json(request, { error: "El enlace venció o ya se usó. Pide uno nuevo." }, 400);
+  }
+  const account = await env.DB.prepare("SELECT id,email,role,display_name,active FROM accounts WHERE id=?")
+    .bind(row.account_id)
+    .first();
+  if (!account || account.active !== 1) {
+    return json(request, { error: "El enlace no es válido. Pide uno nuevo." }, 400);
+  }
+  await env.DB.prepare("UPDATE password_reset_tokens SET used_at=? WHERE id=?")
+    .bind(nowIso(), row.id)
+    .run();
+  await env.DB.prepare("UPDATE accounts SET password_hash=?,updated_at=? WHERE id=?")
+    .bind(await hashPassword(password), nowIso(), account.id)
+    .run();
+  await revokeAllSessions(env, account.id);
+  await clearAttempts(env, `login:email:${account.email}`);
+  await audit(env, "auth.password_set", account, "account", account.id, { purpose: row.purpose });
+  return json(request, { ok: true, role: account.role });
+}
+
+async function me(request, env) {
+  const account = await requireAccount(env, request);
+  return json(request, { account: await publicAccount(env, account) });
+}
+
+// Primera cuenta director. Muere en cuanto existe cualquier cuenta; el
+// secreto solo sirve para ese único momento y la contraseña la fija
+// Julio con el enlace que llega a su correo (nunca viaja en claro).
+async function bootstrap(request, env) {
+  const secret = request.headers.get("X-Bootstrap-Secret") || "";
+  if (!env.BOOTSTRAP_SECRET || !timingSafeEqual(secret, env.BOOTSTRAP_SECRET)) {
+    return json(request, { error: "No autorizado." }, 403);
+  }
+  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts").first();
+  if (Number(count?.n || 0) > 0) {
+    return json(request, { error: "La cuenta inicial ya existe." }, 409);
+  }
+  const body = await readBody(request);
+  const email = normalizeEmail(body.email);
+  if (!isEmail(email)) return json(request, { error: "Escribe un correo válido." }, 400);
+  const account = {
+    id: crypto.randomUUID(),
+    email,
+    role: "director",
+    display_name: clean(body.displayName, 120),
+    active: 1,
+  };
+  await env.DB.prepare(
+    "INSERT INTO accounts(id,email,password_hash,role,display_name,active,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)",
+  )
+    .bind(
+      account.id,
+      account.email,
+      await hashPassword(randomToken(32)),
+      account.role,
+      account.display_name,
+      nowIso(),
+      nowIso(),
+    )
+    .run();
+  const token = await createPasswordToken(env, account.id, "welcome");
+  const emailSent = await sendPasswordEmail(env, account, token, "welcome");
+  await audit(env, "auth.bootstrap_director", account, "account", account.id, { emailSent });
+  return json(request, { ok: true, account: await publicAccount(env, account), emailSent }, 201);
+}
+
+async function requirePermission(env, request, permission) {
+  const account = await requireAccount(env, request);
+  const permissions = await effectivePermissions(env, account);
+  if (!permissions.includes(permission)) throw new Error("forbidden");
+  return account;
+}
+
+function validOverrides(value) {
+  if (!Array.isArray(value)) return null;
+  const list = [...new Set(value.map((item) => clean(item, 60)))];
+  return list.every((item) => PERMISSIONS.includes(item)) ? list : null;
+}
+
+async function setOverrides(env, accountId, grants, revokes) {
+  await env.DB.prepare("DELETE FROM permission_overrides WHERE account_id=?").bind(accountId).run();
+  for (const permission of grants) {
+    await env.DB.prepare(
+      "INSERT INTO permission_overrides(account_id,permission,kind) VALUES(?,?,'grant')",
+    )
+      .bind(accountId, permission)
+      .run();
+  }
+  for (const permission of revokes) {
+    if (grants.includes(permission)) continue;
+    await env.DB.prepare(
+      "INSERT INTO permission_overrides(account_id,permission,kind) VALUES(?,?,'revoke')",
+    )
+      .bind(accountId, permission)
+      .run();
+  }
+}
+
+async function createAccount(request, env) {
+  const actor = await requirePermission(env, request, "manage_users");
+  const body = await readBody(request);
+  const email = normalizeEmail(body.email);
+  const role = clean(body.role, 40);
+  if (!isEmail(email)) return json(request, { error: "Escribe un correo válido." }, 400);
+  if (!ROLES.includes(role)) return json(request, { error: "Elige un rol válido." }, 400);
+  if (role !== "worker" && role !== actor.role) {
+    const actorPermissions = await effectivePermissions(env, actor);
+    if (!actorPermissions.includes("manage_roles")) throw new Error("forbidden");
+  }
+  const existing = await env.DB.prepare("SELECT id FROM accounts WHERE email=?").bind(email).first();
+  if (existing) return json(request, { error: "Ya existe una cuenta con ese correo." }, 409);
+  const grants = body.permissionGrants === undefined ? [] : validOverrides(body.permissionGrants);
+  const revokes = body.permissionRevokes === undefined ? [] : validOverrides(body.permissionRevokes);
+  if (!grants || !revokes) return json(request, { error: "Permisos inválidos." }, 400);
+
+  const account = {
+    id: crypto.randomUUID(),
+    email,
+    role,
+    display_name: clean(body.displayName, 120),
+    active: 1,
+  };
+  await env.DB.prepare(
+    "INSERT INTO accounts(id,email,password_hash,role,display_name,active,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)",
+  )
+    .bind(
+      account.id,
+      account.email,
+      await hashPassword(randomToken(32)),
+      account.role,
+      account.display_name,
+      nowIso(),
+      nowIso(),
+    )
+    .run();
+  if (grants.length || revokes.length) await setOverrides(env, account.id, grants, revokes);
+  const token = await createPasswordToken(env, account.id, "welcome");
+  const emailSent = await sendPasswordEmail(env, account, token, "welcome");
+  await audit(env, "auth.account_created", actor, "account", account.id, { role, emailSent });
+  return json(request, { account: await publicAccount(env, account), emailSent }, 201);
+}
+
+async function listAccounts(request, env) {
+  await requirePermission(env, request, "manage_users");
+  const rows = await env.DB.prepare(
+    "SELECT id,email,role,display_name,active,created_at,last_login_at FROM accounts ORDER BY created_at ASC",
+  ).all();
+  const accounts = [];
+  for (const row of rows.results || []) {
+    accounts.push({
+      ...(await publicAccount(env, row)),
+      createdAt: row.created_at,
+      lastLoginAt: row.last_login_at,
+    });
+  }
+  return json(request, { accounts });
+}
+
+async function updateAccount(request, env, accountId) {
+  const actor = await requirePermission(env, request, "manage_users");
+  const target = await env.DB.prepare(
+    "SELECT id,email,role,display_name,active FROM accounts WHERE id=?",
+  )
+    .bind(accountId)
+    .first();
+  if (!target) return json(request, { error: "Cuenta no encontrada." }, 404);
+  const body = await readBody(request);
+
+  if (body.role !== undefined) {
+    const role = clean(body.role, 40);
+    if (!ROLES.includes(role)) return json(request, { error: "Elige un rol válido." }, 400);
+    const actorPermissions = await effectivePermissions(env, actor);
+    if (!actorPermissions.includes("manage_roles")) throw new Error("forbidden");
+    if (target.id === actor.id && role !== "director") {
+      return json(request, { error: "No puedes quitarte el rol de dirección." }, 400);
+    }
+    target.role = role;
+  }
+  if (body.displayName !== undefined) target.display_name = clean(body.displayName, 120);
+  if (body.active !== undefined) {
+    const active = body.active === true ? 1 : 0;
+    if (target.id === actor.id && active === 0) {
+      return json(request, { error: "No puedes desactivar tu propia cuenta." }, 400);
+    }
+    target.active = active;
+  }
+  const grants = body.permissionGrants === undefined ? undefined : validOverrides(body.permissionGrants);
+  const revokes =
+    body.permissionRevokes === undefined ? undefined : validOverrides(body.permissionRevokes);
+  if (grants === null || revokes === null) {
+    return json(request, { error: "Permisos inválidos." }, 400);
+  }
+
+  await env.DB.prepare(
+    "UPDATE accounts SET role=?,display_name=?,active=?,updated_at=? WHERE id=?",
+  )
+    .bind(target.role, target.display_name, target.active, nowIso(), target.id)
+    .run();
+  if (grants !== undefined || revokes !== undefined) {
+    const current = await publicAccount(env, target);
+    await setOverrides(
+      env,
+      target.id,
+      grants ?? current.permissionGrants,
+      revokes ?? current.permissionRevokes,
+    );
+  }
+  if (target.active === 0) await revokeAllSessions(env, target.id);
+  await audit(env, "auth.account_updated", actor, "account", target.id, {
+    role: target.role,
+    active: target.active === 1,
+  });
+  return json(request, { account: await publicAccount(env, target) });
+}
+
+async function sendResetLink(request, env, accountId) {
+  const actor = await requirePermission(env, request, "manage_users");
+  const target = await env.DB.prepare(
+    "SELECT id,email,role,display_name,active FROM accounts WHERE id=?",
+  )
+    .bind(accountId)
+    .first();
+  if (!target) return json(request, { error: "Cuenta no encontrada." }, 404);
+  if (target.active !== 1) return json(request, { error: "La cuenta está desactivada." }, 400);
+  const token = await createPasswordToken(env, target.id, "welcome");
+  const emailSent = await sendPasswordEmail(env, target, token, "welcome");
+  await audit(env, "auth.reset_link_sent", actor, "account", target.id, { emailSent });
+  return json(request, { ok: true, emailSent });
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(request) });
+    const url = new URL(request.url);
+    try {
+      if (request.method === "GET" && url.pathname === "/health") {
+        return json(request, { ok: true, service: "shinext-auth" });
+      }
+      if (request.method === "POST" && url.pathname === "/auth/login") return await login(request, env);
+      if (request.method === "POST" && url.pathname === "/auth/refresh") return await refresh(request, env);
+      if (request.method === "POST" && url.pathname === "/auth/logout") return await logout(request, env);
+      if (request.method === "POST" && url.pathname === "/auth/forgot") return await forgot(request, env);
+      if (request.method === "POST" && url.pathname === "/auth/reset") return await resetPassword(request, env);
+      if (request.method === "GET" && url.pathname === "/auth/me") return await me(request, env);
+      if (request.method === "POST" && url.pathname === "/auth/bootstrap") return await bootstrap(request, env);
+      if (request.method === "POST" && url.pathname === "/auth/accounts") return await createAccount(request, env);
+      if (request.method === "GET" && url.pathname === "/auth/accounts") return await listAccounts(request, env);
+      const accountMatch = url.pathname.match(/^\/auth\/accounts\/([^/]+)$/);
+      if (request.method === "PATCH" && accountMatch) return await updateAccount(request, env, accountMatch[1]);
+      const resetMatch = url.pathname.match(/^\/auth\/accounts\/([^/]+)\/send-reset$/);
+      if (request.method === "POST" && resetMatch) return await sendResetLink(request, env, resetMatch[1]);
+      return json(request, { error: "Not found" }, 404);
+    } catch (error) {
+      const message = String(error?.message || error);
+      if (message === "legacy_session") {
+        return json(
+          request,
+          {
+            error: "Tu sesión anterior ya no es válida. Inicia sesión de nuevo.",
+            code: "legacy_session",
+          },
+          401,
+        );
+      }
+      if (message === "unauthenticated") return json(request, { error: "Inicia sesión." }, 401);
+      if (message === "forbidden") return json(request, { error: "No autorizado." }, 403);
+      return json(request, { error: "No se pudo completar la operación." }, 500);
+    }
+  },
+};

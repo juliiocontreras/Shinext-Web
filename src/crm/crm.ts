@@ -2,26 +2,26 @@
 // Operaciones, Contabilidad, Compras y Ventas.
 //
 // El HTML ya apunta aquí (/src/crm/crm.ts) desde crm/index.html y
-// crm/login.html. Firebase es OPCIONAL en Cloudflare Pages: getFirebase()
-// rechaza si no hay configuración, y el CRM REQUIERE Firebase Auth para
-// entrar, así que ese fallo se muestra como error legible en el estado de
-// login (#crm-login-status) o en la pantalla de carga, en vez de romper
-// la página. Las lecturas de Firestore van tras getFirebase() con
-// try/catch y el mensaje de "sin acceso / no pudo cargarse" del original.
-import {
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  signOut,
-  type User,
-} from "firebase/auth";
-import { collection, doc, getDoc, getDocs } from "firebase/firestore";
+// crm/login.html. Acceso propio en Cloudflare (migración fuera de
+// Firebase, fase 1, 2026-12-15): login y guard con el Worker
+// shinext-auth (src/lib/auth-client.ts); roles y permisos equivalentes
+// a los de Firebase, con overrides grant/revoke resueltos en servidor.
+// Firestore queda como fuente heredada de los módulos hasta las fases
+// 2-4: sin sesión de Firebase muestran el aviso de migración, y
+// Operaciones ya lee del Worker shinext-admin con el token propio.
+import { collection, getDocs } from "firebase/firestore";
 import {
   getFirebase,
-  sendPasswordReset,
-  signInWithGoogle,
   type FirebaseServices,
 } from "../lib/firebase-client";
-import { errorMessage, humanizeAuthError } from "../lib/format";
+import {
+  currentAccount,
+  forgotPassword,
+  login,
+  logout,
+  type AuthAccount,
+} from "../lib/auth-client";
+import { errorMessage } from "../lib/format";
 import type { CrmView } from "./modules/view";
 import { accountingView } from "./modules/accounting.ts";
 import { contentView } from "./modules/content.ts";
@@ -95,47 +95,22 @@ function setStatus(
   element.dataset.kind = kind;
 }
 
-interface Collaborator {
-  role: string;
-  profile: Record<string, unknown>;
+function isStaffAccount(account: AuthAccount): boolean {
+  if (account.role === "worker") return false;
+  return Boolean(ROLE_MODULES[account.role]);
 }
 
-async function getCollaborator(
-  user: User,
-  services: FirebaseServices,
-): Promise<Collaborator> {
-  const token = await user.getIdTokenResult(true);
-  const role = String(token.claims["role"] ?? "");
-  if (!ROLE_MODULES[role] || role === "worker") {
-    throw new Error("Esta cuenta no tiene acceso al Shinext CRM.");
-  }
-  let profile: Record<string, unknown> = {};
-  try {
-    const snap = await getDoc(doc(services.db, "collaborators", user.uid));
-    if (snap.exists()) profile = snap.data();
-  } catch {
-    // Sin perfil en Firestore: se usan solo los claims del token.
-  }
-  return { role, profile };
-}
-
-function stringList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is string => typeof entry === "string");
-}
-
-function effectiveModules(
-  role: string,
-  profile: Record<string, unknown>,
-): ModuleKey[] {
-  const allowed = new Set<ModuleKey>(ROLE_MODULES[role] ?? []);
-  for (const permission of stringList(profile["permissionGrants"])) {
+function effectiveModules(account: AuthAccount): ModuleKey[] {
+  const allowed = new Set<ModuleKey>(ROLE_MODULES[account.role] ?? []);
+  // Permisos efectivos ya resueltos en servidor (rol + permissionGrants
+  // - permissionRevokes); los grants también se aplican aquí por claridad.
+  for (const permission of [...account.permissions, ...account.permissionGrants]) {
     const moduleKey = PERMISSION_MODULES[permission];
     if (moduleKey) allowed.add(moduleKey);
   }
-  for (const permission of stringList(profile["permissionRevokes"])) {
+  for (const permission of account.permissionRevokes) {
     const moduleKey = PERMISSION_MODULES[permission];
-    if (moduleKey) allowed.delete(moduleKey);
+    if (moduleKey && account.role !== "director") allowed.delete(moduleKey);
   }
   allowed.add("dashboard");
   return [...allowed];
@@ -143,7 +118,7 @@ function effectiveModules(
 
 async function loadModule(
   key: string,
-  services: FirebaseServices,
+  services: FirebaseServices | null,
 ): Promise<void> {
   const def = MODULE_DEFS[key as ModuleKey] ?? MODULE_DEFS.dashboard;
   const view = def.view();
@@ -160,7 +135,15 @@ async function loadModule(
       button.classList.toggle("active", button.dataset.crmModule === key),
     );
   if (view.collection) {
-    try {
+    if (!services?.auth.currentUser) {
+      // Módulo aún en Firestore (fases 2-4): sin sesión de Firebase no
+      // hay lectura posible; aviso claro en vez de lista vacía engañosa.
+      const list = document.querySelector("#module-list");
+      if (list) {
+        list.innerHTML =
+          '<div class="crm-empty">Este módulo se está migrando a Cloudflare y estará disponible muy pronto.</div>';
+      }
+    } else try {
       const snap = await getDocs(collection(services.db, view.collection));
       const list = document.querySelector("#module-list");
       if (list) {
@@ -196,30 +179,15 @@ async function initLogin(): Promise<void> {
   const btn = document.querySelector<HTMLButtonElement>("#crm-login-button");
   if (!form) return;
 
-  let services: FirebaseServices | null = null;
+  // Si ya hay sesión propia de personal, directo al CRM.
   try {
-    services = await getFirebase();
-  } catch (error) {
-    setStatus(
-      msg,
-      `No se pudo iniciar el CRM: ${errorMessage(error, "Firebase no está configurado en este despliegue.")}`,
-      "error",
-    );
-    // El envío del formulario reintentará getFirebase() por si la
-    // configuración aparece (o el fallo fue transitorio).
-  }
-
-  const initial = services;
-  if (initial) {
-    onAuthStateChanged(initial.auth, async (user) => {
-      if (!user) return;
-      try {
-        await getCollaborator(user, initial);
-        location.replace("/crm/");
-      } catch {
-        // Sesión sin acceso al CRM: se queda en el login.
-      }
-    });
+    const account = await currentAccount();
+    if (account && isStaffAccount(account)) {
+      location.replace("/crm/");
+      return;
+    }
+  } catch {
+    // Sin red o sesión inválida: se queda en el login.
   }
 
   form.addEventListener("submit", async (event) => {
@@ -227,77 +195,23 @@ async function initLogin(): Promise<void> {
     if (btn) btn.disabled = true;
     setStatus(msg, "Verificando acceso…");
     try {
-      const current = services ?? (await getFirebase());
-      services = current;
       const data = new FormData(form);
       const email = String(data.get("email") ?? "").trim().toLowerCase();
       const password = String(data.get("password") ?? "");
-      const cred = await signInWithEmailAndPassword(
-        current.auth,
-        email,
-        password,
-      );
-      await getCollaborator(cred.user, current);
+      const account = await login(email, password);
+      if (!isStaffAccount(account)) {
+        await logout();
+        throw new Error("Esta cuenta no tiene acceso al Shinext CRM.");
+      }
       location.replace("/crm/");
     } catch (error) {
-      try {
-        if (services) await signOut(services.auth);
-      } catch {
-        // La sesión ya estaba cerrada o no pudo cerrarse.
-      }
       setStatus(msg, errorMessage(error, "No pudimos iniciar sesión."), "error");
       if (btn) btn.disabled = false;
     }
   });
 
-  // Entrar con Google (botón centrado bajo el formulario). La cuenta de
-  // Google tiene que ser la del colaborador: si no tiene rol en el CRM,
-  // se cierra la sesión y se explica.
-  const googleBtn = document.querySelector<HTMLButtonElement>("#crm-google-button");
-  googleBtn?.addEventListener("click", async () => {
-    if (!services) {
-      try {
-        services = await getFirebase();
-      } catch (error) {
-        setStatus(
-          msg,
-          humanizeAuthError(error) ??
-            errorMessage(error, "Firebase no está configurado en este despliegue."),
-          "error",
-        );
-        return;
-      }
-    }
-    const current = services;
-    setStatus(msg, "Abriendo Google…");
-    if (googleBtn) googleBtn.disabled = true;
-    try {
-      const cred = await signInWithGoogle(current.auth);
-      await getCollaborator(cred.user, current);
-      location.replace("/crm/");
-    } catch (error) {
-      try {
-        await signOut(current.auth);
-      } catch {
-        // La sesión ya estaba cerrada o no pudo cerrarse.
-      }
-      const authMessage = humanizeAuthError(error);
-      if (authMessage) {
-        setStatus(msg, authMessage, "error");
-      } else {
-        const base =
-          error instanceof Error ? error.message : "No pudimos entrar con Google.";
-        setStatus(
-          msg,
-          `${base} Entra con tu correo y contraseña; tu cuenta de Google debe estar vinculada a tu cuenta del CRM.`,
-          "error",
-        );
-      }
-      if (googleBtn) googleBtn.disabled = false;
-    }
-  });
-
-  // Recuperar contraseña: usa el correo escrito en el formulario.
+  // Recuperar contraseña: usa el correo escrito en el formulario. La
+  // respuesta es genérica (no revela si el correo tiene cuenta).
   const forgotBtn = document.querySelector<HTMLButtonElement>("#crm-forgot-button");
   forgotBtn?.addEventListener("click", async () => {
     const email = String(new FormData(form).get("email") ?? "").trim().toLowerCase();
@@ -305,118 +219,87 @@ async function initLogin(): Promise<void> {
       setStatus(msg, "Escribe tu correo arriba y toca el enlace de nuevo.", "error");
       return;
     }
-    if (!services) {
-      try {
-        services = await getFirebase();
-      } catch (error) {
-        setStatus(
-          msg,
-          humanizeAuthError(error) ??
-            errorMessage(error, "Firebase no está configurado en este despliegue."),
-          "error",
-        );
-        return;
-      }
-    }
     setStatus(msg, "Enviando el correo…");
     try {
-      await sendPasswordReset(services.auth, email);
-      setStatus(
-        msg,
-        "Te enviamos un correo para restablecer tu contraseña. Revisa tu bandeja y spam.",
-        "success",
-      );
+      const message = await forgotPassword(email);
+      setStatus(msg, message, "success");
     } catch (error) {
-      setStatus(
-        msg,
-        humanizeAuthError(error) ?? errorMessage(error, "No pudimos enviar el correo."),
-        "error",
-      );
+      setStatus(msg, errorMessage(error, "No pudimos enviar el correo."), "error");
     }
   });
 }
 
 async function initApp(): Promise<void> {
-  let services: FirebaseServices | null = null;
+  const loading = document.querySelector<HTMLElement>("#crm-loading");
+  const app = document.querySelector<HTMLElement>("#crm-app");
+
+  let account: AuthAccount | null = null;
   try {
-    services = await getFirebase();
+    account = await currentAccount();
   } catch (error) {
-    const loading = document.querySelector("#crm-loading");
     if (loading) {
-      loading.textContent = `No se pudo cargar el CRM: ${errorMessage(error, "Firebase no está configurado en este despliegue.")}`;
+      loading.textContent = `No se pudo cargar el CRM: ${errorMessage(error, "No pudimos conectar.")}`;
     }
     return;
   }
-  const fb = services;
+  if (!account) {
+    location.replace("/crm/login.html");
+    return;
+  }
+  if (!isStaffAccount(account)) {
+    await logout();
+    location.replace("/crm/login.html");
+    return;
+  }
 
-  onAuthStateChanged(fb.auth, async (user) => {
-    if (!user) {
-      location.replace("/crm/login.html");
-      return;
-    }
-    try {
-      const { role, profile } = await getCollaborator(user, fb);
-      const roleEl = document.querySelector("#crm-user-role");
-      if (roleEl) roleEl.textContent = roleLabel(role);
-      const nameEl = document.querySelector("#crm-user-name");
-      if (nameEl) {
-        nameEl.textContent =
-          (typeof profile["displayName"] === "string" &&
-            profile["displayName"]) ||
-          user.displayName ||
-          user.email ||
-          "Colaborador Shinext";
-      }
-      const todayEl = document.querySelector("#crm-today");
-      if (todayEl) {
-        todayEl.textContent = new Intl.DateTimeFormat("es-MX", {
-          dateStyle: "medium",
-        }).format(new Date());
-      }
-      const modules = effectiveModules(role, profile);
-      const nav = document.querySelector("#crm-nav");
-      if (nav) {
-        nav.innerHTML = modules
-          .map(
-            (key) =>
-              `<button type="button" data-crm-module="${key}">${MODULE_DEFS[key].label}</button>`,
-          )
-          .join("");
-        nav
-          .querySelectorAll<HTMLElement>("[data-crm-module]")
-          .forEach((button) =>
-            button.addEventListener("click", async () => {
-              const key = button.dataset.crmModule;
-              if (!key) return;
-              await loadModule(key, fb);
-              document
-                .querySelector(".crm-sidebar")
-                ?.classList.remove("open");
-              document
-                .querySelector("#crm-menu-toggle")
-                ?.setAttribute("aria-expanded", "false");
-            }),
-          );
-      }
-      const loading = document.querySelector<HTMLElement>("#crm-loading");
-      if (loading) loading.hidden = true;
-      const app = document.querySelector<HTMLElement>("#crm-app");
-      if (app) app.hidden = false;
-      await loadModule("dashboard", fb);
-    } catch {
-      try {
-        await signOut(fb.auth);
-      } catch {
-        // La sesión ya estaba cerrada o no pudo cerrarse.
-      }
-      location.replace("/crm/login.html");
-    }
-  });
+  // Firebase solo aporta los módulos heredados si hubiera sesión.
+  const services = await getFirebase().catch(() => null);
+
+  const roleEl = document.querySelector("#crm-user-role");
+  if (roleEl) roleEl.textContent = roleLabel(account.role);
+  const nameEl = document.querySelector("#crm-user-name");
+  if (nameEl) {
+    nameEl.textContent = account.displayName || account.email || "Colaborador Shinext";
+  }
+  const todayEl = document.querySelector("#crm-today");
+  if (todayEl) {
+    todayEl.textContent = new Intl.DateTimeFormat("es-MX", {
+      dateStyle: "medium",
+    }).format(new Date());
+  }
+  const modules = effectiveModules(account);
+  const nav = document.querySelector("#crm-nav");
+  if (nav) {
+    nav.innerHTML = modules
+      .map(
+        (key) =>
+          `<button type="button" data-crm-module="${key}">${MODULE_DEFS[key].label}</button>`,
+      )
+      .join("");
+    nav
+      .querySelectorAll<HTMLElement>("[data-crm-module]")
+      .forEach((button) =>
+        button.addEventListener("click", async () => {
+          const key = button.dataset.crmModule;
+          if (!key) return;
+          await loadModule(key, services);
+          document
+            .querySelector(".crm-sidebar")
+            ?.classList.remove("open");
+          document
+            .querySelector("#crm-menu-toggle")
+            ?.setAttribute("aria-expanded", "false");
+        }),
+      );
+  }
+  if (loading) loading.hidden = true;
+  if (app) app.hidden = false;
+  await loadModule("dashboard", services);
 
   document
     .querySelector("#crm-logout")
     ?.addEventListener("click", async () => {
-      await signOut(fb.auth);
+      await logout();
       location.replace("/crm/login.html");
     });
   const menuToggle = document.querySelector("#crm-menu-toggle");

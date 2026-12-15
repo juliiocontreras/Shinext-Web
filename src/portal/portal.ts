@@ -6,23 +6,17 @@
 // progreso, ganancias, insumos (solo Shinext Partners), disponibilidad
 // semanal y reputación.
 //
-// Firebase es OPCIONAL en Cloudflare Pages y LAZY: getFirebase() rechaza si
-// no hay configuración (/__/firebase/init.json no existe en Pages). El portal
-// REQUIERE Firebase Auth para entrar (es su diseño actual), así que si
-// getFirebase() falla se muestra el error legible en #login-status o
-// #portal-loading en vez de dejar la pantalla en blanco.
+// Acceso propio en Cloudflare (migración fuera de Firebase, fase 1,
+// 2026-12-15): login y guard con el Worker shinext-auth (src/lib/
+// auth-client.ts), correo/contraseña; Google se suma después. Firebase
+// queda solo como fuente de datos heredada (Firestore/callables) hasta
+// las fases siguientes: sin sesión de Firebase esas listas se muestran
+// vacías y las ofertas vivas vienen del Worker shinext-provider.
 //
 // NOTA — dispatch sin distancia: el dispatch rankea por zona,
 // disponibilidad, tipo de servicio, modo (independent / shinext_partner) y
 // rating, SIN lat/lon. No existe endpoint de búsqueda de proveedores ni de
 // distancia, así que este archivo no inventa coordenadas ni ese endpoint.
-import {
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  signOut,
-  type Auth,
-  type User,
-} from "firebase/auth";
 import {
   addDoc,
   collection,
@@ -32,7 +26,6 @@ import {
   query,
   serverTimestamp,
   where,
-  type Firestore,
 } from "firebase/firestore";
 import {
   httpsCallable,
@@ -45,13 +38,16 @@ import {
 import {
   firebaseCapabilities,
   getFirebase,
-  isGoogleLinked,
-  linkGoogleAccount,
-  sendPasswordReset,
-  signInWithGoogle,
-  unlinkGoogleAccount,
   type FirebaseServices,
 } from "../lib/firebase-client";
+import {
+  authFetch,
+  currentAccount,
+  forgotPassword,
+  login,
+  logout,
+  type AuthAccount,
+} from "../lib/auth-client";
 import {
   dateFrom,
   errorMessage,
@@ -132,7 +128,9 @@ async function initFirebase(): Promise<FirebaseServices> {
 
 function requireCallables(): PortalCallables {
   if (!portalCallables) {
-    throw new Error("Firebase no está configurado en este despliegue.");
+    throw new Error(
+      "Esta acción está temporalmente deshabilitada mientras Shinext opera en modo gratuito de Firebase.",
+    );
   }
   return portalCallables;
 }
@@ -180,29 +178,8 @@ interface OffersResponse {
   error?: string;
 }
 
-async function providerFetch<T>(
-  auth: Auth,
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
-  const user = auth.currentUser;
-  if (!user) throw new Error("Inicia sesión para continuar.");
-  const token = await user.getIdToken();
-  const response = await fetch(`${PROVIDER_API}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-      ...(options.headers ?? {}),
-    },
-  });
-  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) {
-    throw new Error(
-      typeof body.error === "string" ? body.error : "No pudimos completar la acción.",
-    );
-  }
-  return body as T;
+async function providerFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return authFetch<T>(`${PROVIDER_API}${path}`, options);
 }
 
 // ---------------------------------------------------------------------------
@@ -227,6 +204,7 @@ function humanizeError(error: unknown): string {
   ) {
     return "Firebase no está configurado en este despliegue. El Portal necesita la configuración pública de Firebase.";
   }
+  if (error instanceof Error && error.name === "AuthError") return error.message;
   const code = errorCode(error);
   // Errores de Firebase Auth: mensaje legible compartido con el CRM.
   const authMessage = humanizeAuthError(error);
@@ -262,31 +240,31 @@ function setStatus(element: HTMLElement | null | undefined, message: string, kin
   element.dataset.kind = kind;
 }
 
-async function getApprovedWorker(user: User, db: Firestore): Promise<WorkerProfile> {
-  const token = await user.getIdTokenResult(true);
-  if (token.claims.role !== "worker") {
+interface ProviderSummaryFull extends ProviderSummary {
+  service_mode?: string;
+  zone?: string;
+}
+
+/**
+ * Perfil del prestador en sesión: identidad de la cuenta propia
+ * (shinext-auth) + zona/modo del Worker provider. El expediente completo
+ * (Firestore workers/<uid>) se migra en la fase 3.
+ */
+async function getWorkerProfile(account: AuthAccount): Promise<WorkerProfile> {
+  if (account.role !== "worker") {
     throw new Error("Esta cuenta no pertenece al Portal del Trabajador.");
   }
-
-  const workerSnapshot = await getDoc(doc(db, "workers", user.uid));
-  if (!workerSnapshot.exists()) {
-    throw new Error("Tu perfil de trabajador todavía no está disponible.");
-  }
-
-  const worker = workerSnapshot.data() as Record<string, unknown>;
-  if (worker.active !== true) {
-    throw new Error("Tu acceso de trabajador no está activo.");
-  }
-
+  const summary = await providerFetch<ProviderSummaryFull>("/me").catch(
+    (): ProviderSummaryFull => ({}),
+  );
   return {
-    uid: user.uid,
-    fullName: asString(worker.fullName),
-    zone: asString(worker.zone),
-    serviceMode: asServiceMode(worker.serviceMode),
-    serviceTypes: asStringArray(worker.serviceTypes),
+    uid: account.id,
+    fullName: account.displayName || undefined,
+    zone: summary.zone || undefined,
+    serviceMode: asServiceMode(summary.service_mode),
     active: true,
-    lat: asNumber(worker.lat),
-    lon: asNumber(worker.lon),
+    lat: summary.lat ?? undefined,
+    lon: summary.lon ?? undefined,
   };
 }
 
@@ -299,31 +277,21 @@ async function initLogin(): Promise<void> {
   const status = document.querySelector<HTMLElement>("#login-status");
   const button = document.querySelector<HTMLButtonElement>("#worker-login-button");
 
-  let services: FirebaseServices;
+  // Si ya hay sesión propia de prestador, directo al portal.
   try {
-    services = await initFirebase();
-  } catch (error) {
-    // Sin Firebase configurado no hay Auth: error legible, sin pantalla en blanco.
-    setStatus(status, humanizeError(error), "error");
-    return;
-  }
-  const { auth, db } = services;
-
-  onAuthStateChanged(auth, async (user) => {
-    if (!user) return;
-    try {
-      await getApprovedWorker(user, db);
+    const account = await currentAccount();
+    if (account?.role === "worker") {
       window.location.replace("/portal/");
-    } catch {
-      // Keep the user on the login screen if this account is not an approved worker.
+      return;
     }
-  });
+  } catch {
+    // Sin red o sesión inválida: se queda en el login.
+  }
 
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
     setStatus(status, "Verificando tu cuenta…");
     if (button) button.disabled = true;
-
     try {
       const email = String(
         form.querySelector<HTMLInputElement>('input[name="email"]')?.value ?? "",
@@ -333,56 +301,21 @@ async function initLogin(): Promise<void> {
       const password = String(
         form.querySelector<HTMLInputElement>('input[name="password"]')?.value ?? "",
       );
-      const credential = await signInWithEmailAndPassword(auth, email, password);
-      await getApprovedWorker(credential.user, db);
+      const account = await login(email, password);
+      if (account.role !== "worker") {
+        await logout();
+        throw new Error("Esta cuenta no pertenece al Portal del Trabajador.");
+      }
       setStatus(status, "Acceso correcto. Abriendo tu portal…", "success");
       window.location.replace("/portal/");
     } catch (error) {
-      try {
-        await signOut(auth);
-      } catch {
-        // Ignorado: el cierre de sesión es best-effort tras un login fallido.
-      }
       setStatus(status, humanizeError(error), "error");
       if (button) button.disabled = false;
     }
   });
 
-  // Entrar con Google (botón centrado bajo el formulario). La cuenta de
-  // Google tiene que ser la del trabajador aprobado: si no tiene el rol,
-  // se cierra la sesión y se explica cómo vincularla desde el portal.
-  const googleButton = document.querySelector<HTMLButtonElement>("#worker-google-button");
-  googleButton?.addEventListener("click", async () => {
-    setStatus(status, "Abriendo Google…");
-    if (googleButton) googleButton.disabled = true;
-    try {
-      const credential = await signInWithGoogle(auth);
-      await getApprovedWorker(credential.user, db);
-      setStatus(status, "Acceso correcto. Abriendo tu portal…", "success");
-      window.location.replace("/portal/");
-    } catch (error) {
-      try {
-        await signOut(auth);
-      } catch {
-        // Ignorado: el cierre de sesión es best-effort tras un login fallido.
-      }
-      const authMessage = humanizeAuthError(error);
-      if (authMessage) {
-        setStatus(status, authMessage, "error");
-      } else {
-        const base =
-          error instanceof Error ? error.message : "No pudimos entrar con Google.";
-        setStatus(
-          status,
-          `${base} Entra con tu correo y contraseña y vincula Google desde tu portal.`,
-          "error",
-        );
-      }
-      if (googleButton) googleButton.disabled = false;
-    }
-  });
-
-  // Recuperar contraseña: usa el correo escrito en el formulario.
+  // Recuperar contraseña: usa el correo escrito en el formulario. La
+  // respuesta es genérica (no revela si el correo tiene cuenta).
   const forgotButton = document.querySelector<HTMLButtonElement>("#worker-forgot-button");
   forgotButton?.addEventListener("click", async () => {
     const email = String(
@@ -396,12 +329,8 @@ async function initLogin(): Promise<void> {
     }
     setStatus(status, "Enviando el correo…");
     try {
-      await sendPasswordReset(auth, email);
-      setStatus(
-        status,
-        "Te enviamos un correo para restablecer tu contraseña. Revisa tu bandeja y spam.",
-        "success",
-      );
+      const message = await forgotPassword(email);
+      setStatus(status, message, "success");
     } catch (error) {
       setStatus(status, humanizeError(error), "error");
     }
@@ -772,11 +701,19 @@ function renderSupplyChecklists(checklists: SupplyChecklist[]): void {
 // Carga de operaciones del prestador.
 // ---------------------------------------------------------------------------
 
-async function loadWorkerOperations(services: FirebaseServices, user: User): Promise<void> {
-  const { auth, db } = services;
-  const cloudOffersPromise = providerFetch<OffersResponse>(auth, "/offers").catch(
+type DocsSnapshot = {
+  docs: Array<{ id: string; data: () => Record<string, unknown> }>;
+};
+
+async function loadWorkerOperations(services: FirebaseServices | null): Promise<void> {
+  const cloudOffersPromise = providerFetch<OffersResponse>("/offers").catch(
     (): OffersResponse => ({ offers: [] }),
   );
+  // Datos heredados de Firestore: solo con sesión de Firebase (ya no se
+  // crea ninguna desde la fase 1; se migran en las fases 3-4). Sin ella,
+  // las listas heredadas van vacías y mandan las ofertas de Cloudflare.
+  const firebaseUser = services?.auth.currentUser ?? null;
+  const empty: DocsSnapshot = { docs: [] };
   const [
     offersSnapshot,
     servicesSnapshot,
@@ -784,14 +721,25 @@ async function loadWorkerOperations(services: FirebaseServices, user: User): Pro
     suppliesSnapshot,
     checklistSnapshot,
     cloudOfferResult,
-  ] = await Promise.all([
-    getDocs(query(collection(db, "serviceOffers"), where("workerUid", "==", user.uid))),
-    getDocs(query(collection(db, "services"), where("assignedWorkerUid", "==", user.uid))),
-    getDocs(query(collection(db, "workerEarnings"), where("workerUid", "==", user.uid))),
-    getDocs(query(collection(db, "supplyRequests"), where("workerUid", "==", user.uid))),
-    getDocs(collection(db, "supplyChecklists")),
-    cloudOffersPromise,
-  ]);
+  ] =
+    services && firebaseUser
+      ? await Promise.all([
+          getDocs(
+            query(collection(services.db, "serviceOffers"), where("workerUid", "==", firebaseUser.uid)),
+          ) as Promise<DocsSnapshot>,
+          getDocs(
+            query(collection(services.db, "services"), where("assignedWorkerUid", "==", firebaseUser.uid)),
+          ) as Promise<DocsSnapshot>,
+          getDocs(
+            query(collection(services.db, "workerEarnings"), where("workerUid", "==", firebaseUser.uid)),
+          ) as Promise<DocsSnapshot>,
+          getDocs(
+            query(collection(services.db, "supplyRequests"), where("workerUid", "==", firebaseUser.uid)),
+          ) as Promise<DocsSnapshot>,
+          getDocs(collection(services.db, "supplyChecklists")) as Promise<DocsSnapshot>,
+          cloudOffersPromise,
+        ])
+      : [empty, empty, empty, empty, empty, await cloudOffersPromise];
 
   const firebaseOffers: ProviderOffer[] = offersSnapshot.docs.map((document) => {
     const data = document.data() as Record<string, unknown>;
@@ -899,7 +847,7 @@ async function loadWorkerOperations(services: FirebaseServices, user: User): Pro
 
 async function handleOfferAction(event: Event): Promise<void> {
   const button = event.currentTarget as HTMLButtonElement | null;
-  if (!button || !firebaseServices) return;
+  if (!button) return;
   const offerId = button.dataset.offerId ?? "";
   const decision = button.dataset.offerAction ?? "";
   const backend = (button.dataset.offerBackend ?? "firebase") as OfferBackend;
@@ -918,7 +866,7 @@ async function handleOfferAction(event: Event): Promise<void> {
 
   try {
     if (backend === "cloudflare") {
-      await providerFetch(firebaseServices.auth, `/offers/${encodeURIComponent(offerId)}/respond`, {
+      await providerFetch(`/offers/${encodeURIComponent(offerId)}/respond`, {
         method: "POST",
         body: JSON.stringify({ decision }),
       });
@@ -932,9 +880,7 @@ async function handleOfferAction(event: Event): Promise<void> {
         : "Solicitud rechazada. Gracias por responder.",
       "success",
     );
-    if (firebaseServices.auth.currentUser) {
-      await loadWorkerOperations(firebaseServices, firebaseServices.auth.currentUser);
-    }
+    await loadWorkerOperations(firebaseServices);
   } catch (error) {
     setStatus(feedback, humanizeError(error), "error");
     buttons.forEach((item) => {
@@ -945,7 +891,7 @@ async function handleOfferAction(event: Event): Promise<void> {
 
 async function handleServiceProgress(event: Event): Promise<void> {
   const button = event.currentTarget as HTMLButtonElement | null;
-  if (!button || !firebaseServices) return;
+  if (!button) return;
   const serviceId = button.dataset.serviceId ?? "";
   const nextStatus = button.dataset.serviceProgress ?? "";
   const card = button.closest("[data-service-card]");
@@ -972,9 +918,7 @@ async function handleServiceProgress(event: Event): Promise<void> {
         : "Estado actualizado.",
       "success",
     );
-    if (firebaseServices.auth.currentUser) {
-      await loadWorkerOperations(firebaseServices, firebaseServices.auth.currentUser);
-    }
+    await loadWorkerOperations(firebaseServices);
   } catch (error) {
     setStatus(feedback, humanizeError(error), "error");
     button.disabled = false;
@@ -983,7 +927,7 @@ async function handleServiceProgress(event: Event): Promise<void> {
 
 async function handleServiceFollowup(event: Event): Promise<void> {
   const button = event.currentTarget as HTMLButtonElement | null;
-  if (!button || !firebaseServices) return;
+  if (!button) return;
   const serviceId = button.dataset.serviceId ?? "";
   const action = button.dataset.serviceAction ?? "";
   const card = button.closest("[data-service-card]");
@@ -1023,9 +967,7 @@ async function handleServiceFollowup(event: Event): Promise<void> {
       setStatus(feedback, "Nota guardada en la bitácora del servicio.", "success");
     }
 
-    if (firebaseServices.auth.currentUser) {
-      await loadWorkerOperations(firebaseServices, firebaseServices.auth.currentUser);
-    }
+    await loadWorkerOperations(firebaseServices);
   } catch (error) {
     setStatus(feedback, humanizeError(error), "error");
   } finally {
@@ -1065,14 +1007,14 @@ function buildAvailabilityEditor(): void {
   root.dataset.ready = "true";
 }
 
-async function hydrateProviderReputation(services: FirebaseServices): Promise<void> {
+async function hydrateProviderReputation(): Promise<void> {
   const badge = document.querySelector("#provider-rating");
   const locationStatus = document.querySelector<HTMLElement>(
     "#provider-location-status",
   );
   if (!badge && !locationStatus) return;
   try {
-    const summary = await providerFetch<ProviderSummary>(services.auth, "/me");
+    const summary = await providerFetch<ProviderSummary>("/me");
     const rating = Number(summary.rating ?? 0);
     const completed = Number(summary.completed_services ?? 0);
     if (badge) {
@@ -1091,23 +1033,12 @@ async function hydrateProviderReputation(services: FirebaseServices): Promise<vo
   }
 }
 
-async function syncProviderProfile(services: FirebaseServices, worker: WorkerProfile): Promise<void> {
-  await providerFetch(services.auth, "/profile", {
+async function syncProviderProfile(worker: WorkerProfile): Promise<void> {
+  // Solo el nombre: zona/modo/tipos los registra Reclutamiento (fase 3) y
+  // el Worker provider actualiza por campos, sin pisar lo demás.
+  await providerFetch("/profile", {
     method: "POST",
-    body: JSON.stringify({
-      displayName: worker.fullName ?? "",
-      zone: worker.zone ?? "",
-      serviceMode: worker.serviceMode ?? "independent",
-      serviceTypes:
-        Array.isArray(worker.serviceTypes) && worker.serviceTypes.length
-          ? worker.serviceTypes
-          : ["all"],
-      // lat/lon solo si el perfil de Firestore ya los trae (p. ej. desde
-      // /trabaja/); si no, el prestador los registra con el botón de ubicación.
-      ...(worker.lat != null && worker.lon != null
-        ? { lat: worker.lat, lon: worker.lon }
-        : {}),
-    }),
+    body: JSON.stringify({ displayName: worker.fullName ?? "" }),
   });
 }
 
@@ -1116,8 +1047,7 @@ let currentWorker: WorkerProfile | null = null;
 
 async function saveProviderLocation(event: Event): Promise<void> {
   event.preventDefault();
-  const services = firebaseServices;
-  if (!services || !currentWorker) return;
+  if (!currentWorker) return;
   const button = document.querySelector<HTMLButtonElement>("#provider-location-button");
   const feedback = document.querySelector<HTMLElement>("#provider-location-feedback");
   const status = document.querySelector<HTMLElement>("#provider-location-status");
@@ -1132,16 +1062,10 @@ async function saveProviderLocation(event: Event): Promise<void> {
       void (async () => {
         try {
           const worker = currentWorker as WorkerProfile;
-          await providerFetch(services.auth, "/profile", {
+          await providerFetch("/profile", {
             method: "POST",
             body: JSON.stringify({
               displayName: worker.fullName ?? "",
-              zone: worker.zone ?? "",
-              serviceMode: worker.serviceMode ?? "independent",
-              serviceTypes:
-                Array.isArray(worker.serviceTypes) && worker.serviceTypes.length
-                  ? worker.serviceTypes
-                  : ["all"],
               lat: position.coords.latitude,
               lon: position.coords.longitude,
             }),
@@ -1178,7 +1102,7 @@ async function saveProviderLocation(event: Event): Promise<void> {
 async function saveProviderAvailability(event: Event): Promise<void> {
   event.preventDefault();
   const form = event.currentTarget as HTMLFormElement | null;
-  if (!form || !firebaseServices) return;
+  if (!form) return;
   const status = document.querySelector<HTMLElement>("#availability-status");
   const button = document.querySelector<HTMLButtonElement>("#availability-save");
   const slots: AvailabilitySlot[] = [
@@ -1193,7 +1117,7 @@ async function saveProviderAvailability(event: Event): Promise<void> {
   if (button) button.disabled = true;
   setStatus(status, "Guardando disponibilidad…", "info");
   try {
-    await providerFetch(firebaseServices.auth, "/availability", {
+    await providerFetch("/availability", {
       method: "POST",
       body: JSON.stringify({ slots }),
     });
@@ -1213,99 +1137,56 @@ async function saveProviderAvailability(event: Event): Promise<void> {
 // Portal: arranque.
 // ---------------------------------------------------------------------------
 
-// Vincular / desvincular Google en el portal (tarjeta "Acceso con Google"
-// en la vista de inicio). Sin esto el botón de Google del login no sirve:
-// la cuenta del trabajador nació con correo/contraseña y Google crearía
-// otro usuario sin rol.
-function initGoogleLink(auth: Auth): void {
-  const button = document.querySelector<HTMLButtonElement>("#google-link-button");
-  const status = document.querySelector<HTMLElement>("#google-link-status");
-  if (!button || !status) return;
-
-  const render = (): void => {
-    const user = auth.currentUser;
-    if (!user) return;
-    const linked = isGoogleLinked(user);
-    button.textContent = linked ? "Desvincular Google" : "Vincular Google";
-    status.textContent = linked
-      ? "Google vinculado. Ya puedes entrar con el botón de Google."
-      : "Aún no vinculado. Vincúlalo para entrar después con el botón de Google.";
-  };
-  render();
-  onAuthStateChanged(auth, render);
-
-  button.addEventListener("click", async () => {
-    const user = auth.currentUser;
-    if (!user) return;
-    button.disabled = true;
-    try {
-      if (isGoogleLinked(user)) {
-        await unlinkGoogleAccount(user);
-        status.textContent =
-          "Google desvinculado. Ya no podrás entrar con Google hasta volver a vincularlo.";
-      } else {
-        await linkGoogleAccount(user);
-        status.textContent = "Google vinculado. Ya puedes entrar con el botón de Google.";
-      }
-      render();
-    } catch (error) {
-      status.textContent =
-        humanizeAuthError(error) ?? "No pudimos vincular Google. Inténtalo de nuevo.";
-    } finally {
-      button.disabled = false;
-    }
-  });
-}
-
 async function initPortal(): Promise<void> {
   const loading = document.querySelector<HTMLElement>("#portal-loading");
   const app = document.querySelector<HTMLElement>("#portal-app");
 
-  let services: FirebaseServices;
+  // Guard con sesión propia (shinext-auth). Firebase solo aporta datos
+  // heredados si hubiera sesión; su ausencia no bloquea el portal.
+  let account: AuthAccount | null = null;
   try {
-    services = await initFirebase();
+    account = await currentAccount();
   } catch (error) {
-    // Sin Firebase configurado no hay Auth: error legible en vez de pantalla en blanco.
     if (loading) loading.textContent = humanizeError(error);
     return;
   }
-  const { auth, db } = services;
+  if (!account) {
+    window.location.replace("/portal/login.html");
+    return;
+  }
+  if (account.role !== "worker") {
+    await logout();
+    sessionStorage.setItem(
+      "shinextPortalMessage",
+      "Esta cuenta no pertenece al Portal del Trabajador.",
+    );
+    window.location.replace("/portal/login.html");
+    return;
+  }
 
-  onAuthStateChanged(auth, async (user) => {
-    if (!user) {
-      window.location.replace("/portal/login.html");
-      return;
-    }
-
-    try {
-      const worker = await getApprovedWorker(user, db);
-      currentWorker = worker;
-      hydrateWorker(worker);
-      buildAvailabilityEditor();
-      await syncProviderProfile(services, worker).catch(() => {
-        // Best-effort: el portal funciona aunque el espejo de perfil falle.
-      });
-      await hydrateProviderReputation(services);
-      await loadWorkerOperations(services, user);
-      if (loading) loading.hidden = true;
-      if (app) app.hidden = false;
-    } catch (error) {
-      try {
-        await signOut(auth);
-      } catch {
-        // Ignorado: el cierre de sesión es best-effort antes de volver al login.
-      }
-      sessionStorage.setItem("shinextPortalMessage", humanizeError(error));
-      window.location.replace("/portal/login.html");
-    }
-  });
+  const services = await initFirebase().catch(() => null);
+  try {
+    const worker = await getWorkerProfile(account);
+    currentWorker = worker;
+    hydrateWorker(worker);
+    buildAvailabilityEditor();
+    await syncProviderProfile(worker).catch(() => {
+      // Best-effort: el portal funciona aunque el espejo de perfil falle.
+    });
+    await hydrateProviderReputation();
+    await loadWorkerOperations(services);
+    if (loading) loading.hidden = true;
+    if (app) app.hidden = false;
+  } catch (error) {
+    sessionStorage.setItem("shinextPortalMessage", humanizeError(error));
+    window.location.replace("/portal/login.html");
+    return;
+  }
 
   document.querySelector("#logout-button")?.addEventListener("click", async () => {
-    await signOut(auth);
+    await logout();
     window.location.replace("/portal/login.html");
   });
-
-  initGoogleLink(auth);
 
   document.querySelectorAll<HTMLElement>("[data-nav-view]").forEach((button) => {
     button.addEventListener("click", () => setView(button.dataset.navView));
@@ -1352,8 +1233,15 @@ async function initPortal(): Promise<void> {
 
   supplyForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const currentUser = services.auth.currentUser;
-    if (!currentUser) return;
+    const currentUser = services?.auth.currentUser ?? null;
+    if (!services || !currentUser) {
+      setStatus(
+        supplyStatus,
+        "Las solicitudes de insumos se están migrando a Cloudflare y estarán disponibles muy pronto. Si necesitas insumos, avisa a Shinext por WhatsApp.",
+        "error",
+      );
+      return;
+    }
 
     const category = String(
       supplyForm.querySelector<HTMLInputElement>('input[name="category"]')?.value ?? "",
@@ -1432,7 +1320,7 @@ async function initPortal(): Promise<void> {
         "Aviso enviado. Compras Shinext podrá darle seguimiento.",
         "success",
       );
-      await loadWorkerOperations(services, currentUser);
+      await loadWorkerOperations(services);
     } catch (error) {
       setStatus(supplyStatus, humanizeError(error), "error");
     } finally {

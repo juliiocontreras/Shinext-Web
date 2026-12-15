@@ -1,4 +1,3 @@
-const PROJECT_ID="shinex-e0c1f";
 const ALLOWED_ORIGINS=new Set([
   "https://shinext.site","https://www.shinext.site","https://shinext.pages.dev","https://shinex-e0c1f.web.app",
   "http://localhost:5000","http://127.0.0.1:5000"
@@ -15,31 +14,38 @@ function cors(request){
   };
 }
 function json(request,body,status=200){return new Response(JSON.stringify(body),{status,headers:cors(request)});}
-function b64bytes(input){const b=input.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-input.length%4)%4);return Uint8Array.from(atob(b),c=>c.charCodeAt(0));}
 
-let jwksCache=null,jwksExpires=0;
-async function verifyStaff(request){
+// Verificación de sesión propia (migración fuera de Firebase, fase 1):
+// JWT HS256 firmado por shinext-auth con AUTH_JWT_SECRET (mismo secreto en
+// auth/admin/provider) + cuenta existente y activa en D1. El rol
+// autoritativo es el de la base. Esta función se duplica en
+// shinext-admin.js y shinext-provider.js: si cambia aquí, cambia en ambos.
+function b64urlDecode(input){const b=input.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-input.length%4)%4);return Uint8Array.from(atob(b),c=>c.charCodeAt(0));}
+async function verifySession(request,env){
   const auth=request.headers.get("Authorization")||"";
   if(!auth.startsWith("Bearer "))throw new Error("unauthenticated");
   const parts=auth.slice(7).split(".");
   if(parts.length!==3)throw new Error("unauthenticated");
-  const header=JSON.parse(new TextDecoder().decode(b64bytes(parts[0])));
-  const payload=JSON.parse(new TextDecoder().decode(b64bytes(parts[1])));
-  if(header.alg!=="RS256"||!header.kid)throw new Error("unauthenticated");
-  if(!jwksCache||Date.now()>jwksExpires){
-    const response=await fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com");
-    if(!response.ok)throw new Error("unauthenticated");
-    jwksCache=await response.json();
-    jwksExpires=Date.now()+3600000;
-  }
-  const jwk=(jwksCache.keys||[]).find(key=>key.kid===header.kid);
-  if(!jwk)throw new Error("unauthenticated");
-  const key=await crypto.subtle.importKey("jwk",jwk,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
-  const valid=await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,b64bytes(parts[2]),new TextEncoder().encode(parts[0]+"."+parts[1]));
+  let header,payload;
+  try{
+    header=JSON.parse(new TextDecoder().decode(b64urlDecode(parts[0])));
+    payload=JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1])));
+  }catch{throw new Error("unauthenticated");}
+  if(header.alg==="RS256")throw new Error("legacy_session");
+  if(header.alg!=="HS256")throw new Error("unauthenticated");
+  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(env.AUTH_JWT_SECRET),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
+  const valid=await crypto.subtle.verify("HMAC",key,b64urlDecode(parts[2]),new TextEncoder().encode(parts[0]+"."+parts[1]));
   const now=Math.floor(Date.now()/1000);
-  if(!valid||payload.aud!==PROJECT_ID||payload.iss!=="https://securetoken.google.com/"+PROJECT_ID||payload.exp<=now)throw new Error("unauthenticated");
-  if(!["director","operations"].includes(String(payload.role||"")))throw new Error("forbidden");
-  return payload;
+  if(!valid||payload.iss!=="shinext-auth"||!payload.sub||payload.exp<=now)throw new Error("unauthenticated");
+  const account=await env.DB.prepare("SELECT id,email,role,display_name,active FROM accounts WHERE id=?").bind(payload.sub).first();
+  if(!account||account.active!==1)throw new Error("unauthenticated");
+  return account;
+}
+
+async function verifyStaff(request,env){
+  const account=await verifySession(request,env);
+  if(!["director","operations"].includes(String(account.role||"")))throw new Error("forbidden");
+  return account;
 }
 
 async function listLeads(request,env){
@@ -86,13 +92,14 @@ export default {
     const url=new URL(request.url);
     try{
       if(request.method==="GET"&&url.pathname==="/health")return json(request,{ok:true,service:"shinext-admin"});
-      await verifyStaff(request);
-      if(request.method==="GET"&&url.pathname==="/leads")return listLeads(request,env);
+      await verifyStaff(request,env);
+      if(request.method==="GET"&&url.pathname==="/leads")return await listLeads(request,env);
       const match=url.pathname.match(/^\/leads\/([^/]+)\/status$/);
-      if(request.method==="POST"&&match)return updateStatus(request,env,match[1]);
+      if(request.method==="POST"&&match)return await updateStatus(request,env,match[1]);
       return json(request,{error:"Not found"},404);
     }catch(error){
       const message=String(error?.message||error);
+      if(message==="legacy_session")return json(request,{error:"Tu sesión anterior ya no es válida. Inicia sesión de nuevo.",code:"legacy_session"},401);
       if(message==="unauthenticated")return json(request,{error:"Inicia sesión."},401);
       if(message==="forbidden")return json(request,{error:"No autorizado."},403);
       return json(request,{error:"No se pudo completar la operación."},500);

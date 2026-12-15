@@ -15,6 +15,7 @@ const pages: Record<string, string> = {
   portalLogin: "portal/login.html",
   crm: "crm/index.html",
   crmLogin: "crm/login.html",
+  restablecer: "restablecer/index.html",
   blog: "blog/index.html",
   blogDeep: "blog/limpieza-profunda-vs-mantenimiento/index.html",
   blogAirbnb: "blog/checklist-limpieza-airbnb-saltillo/index.html",

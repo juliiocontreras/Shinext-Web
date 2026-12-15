@@ -2,81 +2,102 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-// Acceso con Google (botón centrado) y recuperación de contraseña en los
-// logins del Portal y del CRM. El proveedor de Google y la recuperación
-// necesitan Authentication habilitado en Firebase; el código no inventa
-// esa configuración, solo la usa y explica en pantalla cuando falta.
+// Acceso propio en Cloudflare (migración fuera de Firebase, fase 1,
+// 2026-12-15): logins del Portal y del CRM con correo/contraseña contra
+// el Worker shinext-auth y recuperación por correo. El botón de Google
+// se retiró por decisión de Julio (Google se suma después); no debe
+// quedar botón muerto ni tarjeta de vinculación.
 
-const GOOGLE_SVG = /<svg viewBox="0 0 48 48"[^>]*>[\s\S]*?Continúa con Google/s;
-
-for (const [rel, googleId, forgotId] of [
-  ["../../portal/login.html", "worker-google-button", "worker-forgot-button"],
-  ["../../crm/login.html", "crm-google-button", "crm-forgot-button"],
+for (const [rel, forgotId] of [
+  ["../../portal/login.html", "worker-forgot-button"],
+  ["../../crm/login.html", "crm-forgot-button"],
 ]) {
-  test(`${rel} offers centered Google sign-in and password recovery`, async () => {
+  test(`${rel} offers email login and password recovery, no Google button`, async () => {
     const html = await readFile(new URL(rel, import.meta.url), "utf8");
-    assert.match(html, new RegExp(`id="${googleId}"`), "missing Google button");
-    assert.match(html, GOOGLE_SVG, "Google button must carry the G logo and label");
-    assert.match(
-      html,
-      /<div class="login-google">[\s\S]*?Continúa con Google[\s\S]*?<\/div>/,
-      "Google button must sit in the centered wrapper",
-    );
-    assert.match(html, /<div class="login-divider" role="separator"><span>o<\/span><\/div>/);
+    assert.doesNotMatch(html, /google-button|Continúa con Google/);
     assert.match(html, new RegExp(`id="${forgotId}"`));
     assert.match(html, /¿Olvidaste tu contraseña\?/);
+    assert.match(html, /type="email"/);
+    assert.match(html, /type="password"/);
   });
 }
 
-test("firebase client exposes Google sign-in, linking and password reset", async () => {
+test("auth client talks to shinext-auth with rotating refresh", async () => {
   const client = await readFile(
-    new URL("../../src/lib/firebase-client.ts", import.meta.url),
+    new URL("../../src/lib/auth-client.ts", import.meta.url),
     "utf8",
   );
-  assert.match(client, /GoogleAuthProvider/);
-  assert.match(client, /signInWithPopup/);
-  assert.match(client, /linkWithPopup/);
-  assert.match(client, /sendPasswordResetEmail/);
-  assert.match(client, /export function signInWithGoogle/);
-  assert.match(client, /export function linkGoogleAccount/);
-  assert.match(client, /export function sendPasswordReset/);
+  assert.match(client, /shinext-auth\.juliiocontreras\.workers\.dev/);
+  assert.match(client, /export async function login/);
+  assert.match(client, /export async function logout/);
+  assert.match(client, /export async function forgotPassword/);
+  assert.match(client, /export async function resetPassword/);
+  assert.match(client, /export async function currentAccount/);
+  assert.match(client, /export async function authFetch/);
+  assert.doesNotMatch(client, /from "firebase/);
 });
 
-test("portal login wires Google, recovery and in-portal linking", async () => {
+test("portal login and guard use own session, no Google linking card", async () => {
   const portal = await readFile(new URL("../../src/portal/portal.ts", import.meta.url), "utf8");
-  assert.match(portal, /signInWithGoogle\(auth\)/);
-  assert.match(portal, /sendPasswordReset\(auth, email\)/);
-  assert.match(portal, /linkGoogleAccount\(user\)/);
-  assert.match(portal, /unlinkGoogleAccount\(user\)/);
+  assert.match(portal, /await login\(email, password\)/);
+  assert.match(portal, /await forgotPassword\(email\)/);
+  assert.match(portal, /await currentAccount\(\)/);
+  assert.doesNotMatch(portal, /signInWithGoogle|linkGoogleAccount|initGoogleLink/);
   const home = await readFile(new URL("../../portal/index.html", import.meta.url), "utf8");
-  assert.match(home, /id="google-link-button"/);
-  assert.match(home, /id="google-link-status"/);
+  assert.doesNotMatch(home, /google-link-button|google-link-status/);
 });
 
-test("crm login wires Google and recovery with the same role check", async () => {
+test("crm login and guard use own session with staff role check", async () => {
   const crm = await readFile(new URL("../../src/crm/crm.ts", import.meta.url), "utf8");
-  assert.match(crm, /signInWithGoogle\(current\.auth\)/);
-  assert.match(crm, /sendPasswordReset\(services\.auth, email\)/);
-  assert.match(crm, /await getCollaborator\(cred\.user, current\)/);
+  assert.match(crm, /await login\(email, password\)/);
+  assert.match(crm, /await forgotPassword\(email\)/);
+  assert.match(crm, /isStaffAccount\(account\)/);
+  assert.doesNotMatch(crm, /signInWithGoogle|sendPasswordReset/);
+  const operations = await readFile(
+    new URL("../../src/crm/modules/operations.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(operations, /authFetch/);
+  assert.doesNotMatch(operations, /getIdToken/);
 });
 
-test("auth errors are humanized, including missing Firebase Auth setup", async () => {
-  const format = await readFile(new URL("../../src/lib/format.ts", import.meta.url), "utf8");
-  assert.match(format, /export function humanizeAuthError/);
-  assert.match(format, /configuration-not-found/);
-  assert.match(format, /operation-not-allowed/);
-  assert.match(format, /popup-closed-by-user/);
-  const portal = await readFile(new URL("../../src/portal/portal.ts", import.meta.url), "utf8");
-  assert.match(portal, /humanizeAuthError\(error\)/);
-  const crm = await readFile(new URL("../../src/crm/crm.ts", import.meta.url), "utf8");
-  assert.match(crm, /humanizeAuthError\(error\)/);
+test("reset page sets password from email token", async () => {
+  const html = await readFile(
+    new URL("../../restablecer/index.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /id="reset-form"/);
+  assert.match(html, /minlength="8"/);
+  const reset = await readFile(
+    new URL("../../src/auth/reset.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(reset, /resetPassword\(token, password\)/);
 });
 
-test("login styles center the Google button", async () => {
+test("workers verify own JWT and reject legacy Firebase sessions clearly", async () => {
+  for (const rel of [
+    "../../cloudflare/shinext-admin.js",
+    "../../cloudflare/shinext-provider.js",
+  ]) {
+    const worker = await readFile(new URL(rel, import.meta.url), "utf8");
+    assert.match(worker, /shinext-auth/);
+    assert.match(worker, /legacy_session/);
+    assert.doesNotMatch(worker, /securetoken|jwks/i);
+  }
+  const auth = await readFile(
+    new URL("../../cloudflare/shinext-auth.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(auth, /PBKDF2/);
+  assert.match(auth, /\/auth\/bootstrap/);
+  assert.match(auth, /Correo o contraseña incorrectos\./);
+});
+
+test("login styles keep recovery link centered", async () => {
   for (const rel of ["../../public/portal/portal.css", "../../public/crm/crm.css"]) {
     const css = await readFile(new URL(rel, import.meta.url), "utf8");
-    assert.match(css, /\.login-google\s*\{[^}]*justify-content:\s*center/);
-    assert.match(css, /\.google-button\s*\{[^}]*display:\s*inline-flex/);
     assert.match(css, /\.forgot-link\s*\{[^}]*margin:\s*16px auto 0/);
+    assert.doesNotMatch(css, /\.google-button/);
   }
 });

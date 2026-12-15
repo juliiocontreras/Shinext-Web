@@ -47,7 +47,16 @@ async function refreshLists(): Promise<void> {
   const media = document.querySelector("#content-media-list");
   const banners = document.querySelector("#content-banner-list");
   try {
-    const { db } = await getFirebase();
+    const { auth, db } = await getFirebase();
+    if (!auth.currentUser) {
+      // Contenido aún en Firestore (fase 2): sin sesión de Firebase no
+      // hay lectura posible; aviso claro en vez de error de acceso.
+      const migration =
+        '<div class="crm-empty">Este módulo se está migrando a Cloudflare y estará disponible muy pronto.</div>';
+      if (media) media.innerHTML = migration;
+      if (banners) banners.innerHTML = migration;
+      return;
+    }
     const [mediaSnap, bannerSnap] = await Promise.all([
       getDocs(collection(db, "mediaEmbeds")),
       getDocs(collection(db, "bannerCampaigns")),

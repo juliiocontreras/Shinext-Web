@@ -4,7 +4,7 @@
 // (GET /leads, POST /leads/:id/status) con Bearer del idToken de Firebase.
 // El shell del CRM además lista la colección Firestore serviceRequests como
 // respaldo; si el Worker falla, se conserva esa lista ya cargada.
-import { getFirebase } from "../../lib/firebase-client";
+import { authFetch } from "../../lib/auth-client";
 import { errorMessage, escapeHtml, money } from "../../lib/format";
 import type { CrmRecord, CrmView } from "./view";
 import { asNumber, asString } from "./view";
@@ -144,32 +144,7 @@ async function adminFetch(
   path: string,
   options: RequestInit = {},
 ): Promise<Record<string, unknown>> {
-  const { auth } = await getFirebase();
-  if (!auth.currentUser) throw new Error("Inicia sesión.");
-  const token = await auth.currentUser.getIdToken();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${token}`,
-  };
-  if (
-    options.headers &&
-    typeof options.headers === "object" &&
-    !Array.isArray(options.headers) &&
-    !(options.headers instanceof Headers)
-  ) {
-    Object.assign(headers, options.headers);
-  }
-  const response = await fetch(`${ADMIN_API}${path}`, {
-    ...options,
-    headers,
-  });
-  const body = (await response.json().catch(() => ({}))) as Record<
-    string,
-    unknown
-  >;
-  if (!response.ok)
-    throw new Error(asString(body["error"], "No se pudo completar la acción."));
-  return body;
+  return authFetch<Record<string, unknown>>(`${ADMIN_API}${path}`, options);
 }
 
 async function loadCloudLeads(): Promise<CloudLead[]> {

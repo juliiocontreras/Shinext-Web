@@ -23,7 +23,7 @@ test("provider portal syncs profile, availability and offers through authenticat
 
 test("operations CRM reads marketplace leads from authenticated admin API",()=>{
   assert.match(operations,/shinext-admin\.juliiocontreras\.workers\.dev/);
-  assert.match(operations,/Authorization/);
+  assert.match(operations,/authFetch/);
   assert.match(operations,/\/leads/);
 });
 

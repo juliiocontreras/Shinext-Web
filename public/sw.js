@@ -1,4 +1,6 @@
-const CACHE = 'shinext-shell-v19';
+const CACHE = 'shinext-shell-v20';
+// v20: acceso propio en Cloudflare (migración fuera de Firebase, fase 1):
+// logins sin Google, página /restablecer/ nueva.
 // v14: segunda pasada de diseño 2026-12-15 (hero editorial, Proceso navy,
 // banners consolidados, pie compacto). v13: upgrade de diseño 2026-12-15 (hero con tarjetas flotantes, ritmo de
 // secciones, banner distintivo, reveal) — los teléfonos descartan la shell v12.
