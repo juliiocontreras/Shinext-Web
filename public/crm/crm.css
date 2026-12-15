@@ -14,3 +14,9 @@
 @media(max-width:520px){.crm-service-actions{width:100%;justify-items:stretch}.crm-inline-action{min-height:48px;width:100%}}
 .forgot-link{display:block;margin:16px auto 0;border:0;background:none;color:var(--blue);font-weight:800;font-size:14px;cursor:pointer;padding:6px}
 .crm-row-actions{display:flex;align-items:center;gap:8px;flex:none}.crm-row-button{min-height:38px;border:0;border-radius:10px;background:var(--navy);color:#fff;padding:8px 14px;font-weight:800;cursor:pointer}.crm-row-button:disabled{opacity:.55;cursor:wait}@media(max-width:520px){.crm-row-actions{width:100%}.crm-row-button{flex:1}}
+/* Contenido en Cloudflare (migración fase 2): botón secundario Editar/Cancelar */
+.crm-row-button-secondary{background:#fff;color:var(--navy);border:1px solid #cbd5e1}
+.crm-form .crm-row-button{min-height:44px;width:100%}
+/* El atributo hidden debe ganar a display:grid de .crm-loading (bug visto
+   en la captura de la fase 2: el bloque de carga quedaba sobre la app). */
+[hidden]{display:none!important}

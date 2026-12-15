@@ -1,40 +1,32 @@
 // Shinext — medios gestionados de los artículos del blog (puerto TS de
 // assets/js/content-loader.js).
 //
-// Carga el video relacionado de un artículo desde Firestore (colección
-// mediaEmbeds). Es contenido best-effort: si Firebase no está configurado
-// en Cloudflare Pages, getFirebase() rechaza y el artículo estático sigue
-// completo y usable (el catch del entry point lo absorbe).
-import { collection, getDocs, query, where } from "firebase/firestore";
-import { getFirebase } from "./lib/firebase-client";
+// Carga el video relacionado de un artículo desde Cloudflare D1 (Worker
+// dispatch, GET /media?slug=; fase 2 de la migración fuera de Firebase).
+// Es contenido best-effort: si la lectura falla, el artículo estático
+// sigue completo y usable (el catch del entry point lo absorbe).
 import { dateFrom } from "./lib/format";
 import type { MediaEmbed } from "./lib/types";
+
+const DISPATCH_URL = "https://shinext-dispatch.juliiocontreras.workers.dev";
 
 void loadManagedArticleMedia().catch(() => {
   // Static article remains fully usable and indexable if managed media fails.
 });
 
 async function loadManagedArticleMedia(): Promise<void> {
-  const { db } = await getFirebase();
   const slug = location.pathname.replace(/^\/blog\//, "").replace(/\/$/, "");
 
   if (!slug) return;
 
-  const snapshot = await getDocs(
-    query(
-      collection(db, "mediaEmbeds"),
-      where("articleSlug", "==", slug),
-      where("active", "==", true),
-      where("public", "==", true),
-    ),
+  const response = await fetch(
+    `${DISPATCH_URL}/media?slug=${encodeURIComponent(slug)}`,
   );
+  if (!response.ok) return;
+  const payload = (await response.json()) as { media?: MediaEmbed[] };
+  const mediaList = payload.media ?? [];
+  if (!mediaList.length) return;
 
-  if (snapshot.empty) return;
-
-  const mediaList: MediaEmbed[] = snapshot.docs.map((document) => {
-    const data = document.data() as Record<string, unknown>;
-    return { id: document.id, ...data } as MediaEmbed;
-  });
   const media = mediaList.sort(
     (a, b) => Number(a.priority || 0) - Number(b.priority || 0),
   )[0];
@@ -76,16 +68,7 @@ async function loadManagedArticleMedia(): Promise<void> {
   section.append(title, preview);
 
   if (media.provider === "youtube" && media.thumbnailUrl && media.publishedAt) {
-    // MediaEmbed.publishedAt puede ser un Timestamp de Firestore (toDate
-    // opcional en el tipo) o una fecha plana: se normaliza antes de dateFrom.
-    const rawPublished = media.publishedAt;
-    const published =
-      typeof rawPublished === "object" &&
-      rawPublished !== null &&
-      !(rawPublished instanceof Date) &&
-      typeof rawPublished.toDate === "function"
-        ? rawPublished.toDate()
-        : dateFrom(rawPublished as string | Date | null);
+    const published = dateFrom(media.publishedAt);
     if (published && !Number.isNaN(published.getTime())) {
       const structured = document.createElement("script");
       structured.type = "application/ld+json";

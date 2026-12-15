@@ -1,13 +1,10 @@
 // Shinext — entry point público (puerto TS de app.js).
 //
-// Banners (fallback local + gestionados en Firestore, best-effort),
+// Banners (fallback local + gestionados en Cloudflare D1, best-effort),
 // PWA install, registro del service worker y dataLayer para conversiones.
-// El flujo del marketplace (cotizador/dispatch/seguimiento) vive en los
-// Workers Cloudflare y NO depende de Firebase: si Firebase no está
-// configurado en Pages, getFirebase() rechaza y se sigue con el fallback
-// local sin romper la página.
-import { collection, getDocs, query, where } from "firebase/firestore";
-import { getFirebase } from "./lib/firebase-client";
+// Los banners gestionados se leen del Worker dispatch (GET /banners,
+// fase 2 de la migración fuera de Firebase): si la lectura falla o no
+// hay campañas, se sigue con el fallback local sin romper la página.
 import { escapeHtml } from "./lib/format";
 import type { Banner } from "./lib/types";
 
@@ -76,9 +73,9 @@ document.querySelectorAll<HTMLElement>("[data-conversion]").forEach((element) =>
   );
 });
 
-// Contrato de banners gestionados por Firebase. Este arreglo local es el
-// fallback; se reemplaza con los datos de Firestore cuando el CRM está
-// conectado y Firebase está disponible en el despliegue.
+// Contrato de banners gestionados en Cloudflare (CRM Contenido → D1 →
+// GET /banners en dispatch). Este arreglo local es el fallback; se
+// reemplaza cuando hay campañas activas gestionadas.
 window.ShinextBanners = window.ShinextBanners || [
   {
     id: "blog-guia-01",
@@ -204,31 +201,15 @@ if (!prefersReducedMotion && "IntersectionObserver" in window) {
   });
 }
 
+const DISPATCH_URL = "https://shinext-dispatch.juliiocontreras.workers.dev";
+
 async function loadManagedBanners(): Promise<void> {
   try {
-    // En Cloudflare Pages /__/firebase/init.json no existe y getFirebase()
-    // rechaza: se conserva el fallback local y la página sigue intacta.
-    const { db } = await getFirebase();
-    const snapshot = await getDocs(
-      query(
-        collection(db, "bannerCampaigns"),
-        where("active", "==", true),
-        where("public", "==", true),
-      ),
-    );
-    if (snapshot.empty) return;
-
-    const now = Date.now();
-    const managed: Banner[] = snapshot.docs
-      .map((document) => {
-        const data = document.data() as Record<string, unknown>;
-        return { id: document.id, ...data } as Banner;
-      })
-      .filter((banner) => {
-        const start = banner.startAt?.toDate?.()?.getTime?.() ?? null;
-        const end = banner.endAt?.toDate?.()?.getTime?.() ?? null;
-        return (!start || start <= now) && (!end || end >= now);
-      })
+    const response = await fetch(`${DISPATCH_URL}/banners`);
+    if (!response.ok) return;
+    const payload = (await response.json()) as { banners?: Banner[] };
+    const managed = (payload.banners ?? [])
+      .filter((banner) => banner.active === true)
       .sort((a, b) => Number(b.priority || 0) - Number(a.priority || 0));
 
     if (managed.length) {
@@ -236,7 +217,7 @@ async function loadManagedBanners(): Promise<void> {
       renderBanners();
     }
   } catch {
-    // Keep the local campaign fallback if Firebase content is unavailable.
+    // Keep the local campaign fallback if managed content is unavailable.
   }
 }
 

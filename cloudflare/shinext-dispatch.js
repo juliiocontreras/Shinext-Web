@@ -543,12 +543,64 @@ async function declineProvider(request,env,token){
   });
 }
 
+// Contenido gestionado público (migración fuera de Firebase, fase 2):
+// banners y videos del blog que el CRM administra en D1. Solo salen
+// registros activos, públicos y dentro de vigencia, sin campos internos
+// (created_by, fechas de auditoría). Respuesta cacheable: el contenido
+// cambia poco y la home conserva su fallback local si esto falla.
+function publicJson(request,body){
+  return new Response(JSON.stringify(body),{status:200,headers:{
+    ...cors(request),
+    "Cache-Control":"public, max-age=60, s-maxage=300",
+  }});
+}
+
+async function listPublicBanners(request,env){
+  const url=new URL(request.url);
+  const placement=clean(url.searchParams.get("placement")||"",40);
+  const now=new Date().toISOString();
+  const rows=await env.DB.prepare(`SELECT id,type,placement,title,text,cta,href,image,audience,device,priority,start_at,end_at
+    FROM banner_campaigns
+    WHERE active=1 AND public=1
+      AND (start_at IS NULL OR start_at<=?)
+      AND (end_at IS NULL OR end_at>=?)
+      ${placement?"AND placement=?":""}
+    ORDER BY priority DESC, created_at DESC LIMIT 50`)
+    .bind(...(placement?[now,now,placement]:[now,now])).all();
+  const banners=(rows.results||[]).map(b=>({
+    id:b.id,type:b.type,placement:b.placement,title:b.title,text:b.text,
+    cta:b.cta,href:b.href,image:b.image||null,audience:b.audience,
+    device:b.device,priority:Number(b.priority||0),active:true,
+    startAt:b.start_at||null,endAt:b.end_at||null,
+  }));
+  return publicJson(request,{banners});
+}
+
+async function listPublicMedia(request,env){
+  const url=new URL(request.url);
+  const slug=clean(url.searchParams.get("slug")||"",160).toLowerCase();
+  if(!slug)return publicJson(request,{media:[]});
+  const rows=await env.DB.prepare(`SELECT id,article_slug,provider,title,description,canonical_url,embed_url,thumbnail_url,published_at,priority
+    FROM media_embeds
+    WHERE active=1 AND public=1 AND article_slug=?
+    ORDER BY priority ASC, created_at ASC LIMIT 10`).bind(slug).all();
+  const media=(rows.results||[]).map(m=>({
+    id:m.id,articleSlug:m.article_slug,provider:m.provider,title:m.title,
+    description:m.description,canonicalUrl:m.canonical_url,embedUrl:m.embed_url,
+    thumbnailUrl:m.thumbnail_url||null,publishedAt:m.published_at||null,
+    priority:Number(m.priority||0),active:true,
+  }));
+  return publicJson(request,{media});
+}
+
 export default {
   async fetch(request,env){
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers:cors(request)});
     const url=new URL(request.url);
     try{
       if(request.method==="GET"&&url.pathname==="/health")return json(request,{ok:true,service:"shinext-dispatch"});
+      if(request.method==="GET"&&url.pathname==="/banners")return listPublicBanners(request,env);
+      if(request.method==="GET"&&url.pathname==="/media")return listPublicMedia(request,env);
       if(request.method==="GET"&&url.pathname==="/providers")return listProviders(request,env);
       if(request.method==="POST"&&url.pathname==="/quote")return quoteRequest(request);
       if(request.method==="POST"&&url.pathname==="/leads")return createLead(request,env);

@@ -26,8 +26,13 @@ test("portal callables fail closed when Functions are unavailable", () => {
   assert.match(portal, /modo gratuito|modo Spark/i);
 });
 
-test("CRM content writes fail closed when Functions are unavailable", () => {
-  assert.match(content, /firebaseCapabilities/);
-  assert.match(content, /firebaseCapabilities\.functions/);
+test("CRM content runs on Cloudflare; Spark bridge remains only for recruitment", () => {
+  assert.match(content, /authFetch/);
+  assert.match(content, /\/content\/banners/);
+  assert.match(content, /\/content\/media/);
+  assert.doesNotMatch(content, /sparkSafeCallable\("save/);
+  assert.doesNotMatch(content, /collection\(db, "(bannerCampaigns|mediaEmbeds)"\)/);
+  // sparkSafeCallable sigue exportado para approveWorker hasta la fase 3.
+  assert.match(content, /export function sparkSafeCallable/);
   assert.match(content, /modo gratuito|modo Spark/i);
 });

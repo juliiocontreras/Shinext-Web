@@ -25,9 +25,17 @@ test("eligible YouTube media can emit VideoObject structured data",()=>{
   assert.match(loader,/uploadDate/);
 });
 
-test("banner manager reads Firestore campaigns but preserves local fallback",()=>{
+test("banner manager reads Cloudflare campaigns but preserves local fallback",()=>{
   assert.match(app,/window\.ShinextBanners/);
-  assert.match(app,/collection\(db, "bannerCampaigns"\)/);
-  assert.match(app,/where\("active", "==", true\)/);
+  assert.match(app,/shinext-dispatch\.juliiocontreras\.workers\.dev/);
+  assert.match(app,/\/banners/);
+  assert.doesNotMatch(app,/bannerCampaigns/);
   assert.match(app,/Keep the local campaign fallback/);
+});
+
+test("managed media reads Cloudflare dispatch, not Firestore",()=>{
+  assert.match(loader,/shinext-dispatch\.juliiocontreras\.workers\.dev/);
+  assert.match(loader,/\/media\?slug=/);
+  assert.doesNotMatch(loader,/mediaEmbeds/);
+  assert.doesNotMatch(loader,/firebase/);
 });

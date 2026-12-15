@@ -254,7 +254,7 @@ export interface AvailabilitySlot {
   available: boolean;
 }
 
-/** Banner gestionado (Firestore bannerCampaigns) o fallback local. */
+/** Banner gestionado (D1 banner_campaigns vía dispatch) o fallback local. */
 export interface Banner {
   id: string;
   type?: string;
@@ -268,8 +268,8 @@ export interface Banner {
   audience?: string;
   device?: "all" | "mobile" | "desktop";
   priority?: number;
-  startAt?: { toDate?: () => Date } | null;
-  endAt?: { toDate?: () => Date } | null;
+  startAt?: string | null;
+  endAt?: string | null;
 }
 
 export interface MediaEmbed {
@@ -281,7 +281,7 @@ export interface MediaEmbed {
   description?: string;
   thumbnailUrl?: string;
   canonicalUrl?: string;
-  publishedAt?: { toDate?: () => Date } | string | Date | null;
+  publishedAt?: string | null;
   priority?: number;
   active?: boolean;
   public?: boolean;
