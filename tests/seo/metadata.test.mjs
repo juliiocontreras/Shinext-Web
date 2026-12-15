@@ -15,6 +15,7 @@ const publicPages = [
   ["../../blog/limpieza-profunda-vs-mantenimiento/index.html", "/blog/limpieza-profunda-vs-mantenimiento/"],
   ["../../blog/checklist-limpieza-airbnb-saltillo/index.html", "/blog/checklist-limpieza-airbnb-saltillo/"],
   ["../../blog/limpieza-de-oficinas-en-saltillo/index.html", "/blog/limpieza-de-oficinas-en-saltillo/"],
+  ["../../privacidad/index.html", "/privacidad/"],
 ];
 
 const articles = publicPages.filter(([, path]) => path.startsWith("/blog/") && path !== "/blog/");
