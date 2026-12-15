@@ -44,3 +44,23 @@ button:hover{transform:translateY(-2px);box-shadow:0 16px 34px rgba(6,45,112,.26
 .request-assurance{border-left:4px solid var(--blue);border-radius:14px}
 :focus-visible{outline:3px solid rgba(8,117,209,.55);outline-offset:3px}
 @media (prefers-reduced-motion:reduce){button,input,select,textarea{transition:none}button:hover{transform:none}}
+
+/* ===== Sitio completo 2026-12-15: sistema del hero en páginas interiores ===== */
+:root{--spark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%230d5fd6' d='M12 2c.7 5.8 2.5 8.6 8 10-5.5 1.4-7.3 4.2-8 10-.7-5.8-2.5-8.6-8-10 5.5-1.4 7.3-4.2 8-10Z'/%3E%3C/svg%3E")}
+.utility-bar{display:none}
+@media (min-width:768px){
+  .utility-bar{display:block;background:linear-gradient(90deg,#041d50,#062d70 55%,#0a4ea8);color:#dbeafe;font-size:.8rem;font-weight:700}
+  .utility-bar-inner{width:min(1180px,calc(100% - 48px));margin:0 auto;min-height:38px;display:flex;align-items:center;justify-content:space-between;gap:18px}
+  .utility-zones{display:inline-flex;align-items:center;gap:8px}
+  .utility-zones svg{color:#8fd0f5}
+  .utility-phone{display:inline-flex;align-items:center;gap:8px;min-height:38px;color:#fff;font-weight:800;text-decoration:none}
+  .utility-phone:hover{text-decoration:underline;text-underline-offset:4px}
+}
+.request-header span{padding:7px 13px;border:1px solid #cfe2f4;border-radius:999px;background:#f2f8ff}
+.request-intro p{display:inline-flex;align-items:center;gap:8px;padding:8px 15px 8px 12px;border:1px solid #cfe2f4;border-radius:999px;background:rgba(255,255,255,.94);box-shadow:0 10px 24px rgba(13,70,140,.08);color:var(--navy);letter-spacing:.1em}
+.request-intro p::before{content:"";width:13px;height:13px;flex:0 0 13px;background:var(--spark) center/contain no-repeat}
+.request-intro h1{margin-top:16px}
+.request-card,.success-card{border-radius:30px;box-shadow:inset 0 5px 0 #0d5fd6,0 24px 54px rgba(6,45,112,.12)}
+.request-step-head>span{border-radius:50%}
+.quote-preview{border-radius:20px}
+.success-card>span{box-shadow:0 0 0 6px #eaf5ff}

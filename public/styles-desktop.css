@@ -138,3 +138,16 @@
   .hero-visual .hero-chip-approved{right:1%}
   .hero-visual .hero-chip-follow{left:1%}
 }
+
+/* Sitio completo 2026-12-15 (escritorio): arco de servicios/blog y
+   numerales de proceso con más aire. */
+@media (min-width:768px){
+  .service-card{padding:12px 12px 6px}
+  .service-photo{height:176px}
+  .service-card:last-child .service-photo{height:176px}
+  .steps article>span{font-size:3.2rem}
+}
+@media (min-width:1080px){
+  .service-photo{height:190px}
+  .service-card:last-child .service-photo{height:190px}
+}

@@ -361,3 +361,73 @@ a,button{-webkit-tap-highlight-color:transparent}
 .hero-visual .hero-chip-approved{top:9%;right:0;bottom:auto;left:auto;max-width:178px}
 .hero-visual .hero-chip-follow{top:auto;right:auto;bottom:7%;left:0;max-width:192px}
 @keyframes hero-badge-spin{from{transform:rotate(-52deg)}to{transform:rotate(308deg)}}
+
+/* ===== Sitio completo 2026-12-15: el sistema del hero en todo el sitio =====
+   Arco + anillo, píldoras con sparkle, chips e iconos en círculo, en
+   azules Shinext. Inspiración de las referencias de Julio sin amarillo,
+   sin stats inventadas y sin doble ventana. */
+:root{--spark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%230d5fd6' d='M12 2c.7 5.8 2.5 8.6 8 10-5.5 1.4-7.3 4.2-8 10-.7-5.8-2.5-8.6-8-10 5.5-1.4 7.3-4.2 8-10Z'/%3E%3C/svg%3E");--spark-light:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%238fd0f5' d='M12 2c.7 5.8 2.5 8.6 8 10-5.5 1.4-7.3 4.2-8 10-.7-5.8-2.5-8.6-8-10 5.5-1.4 7.3-4.2 8-10Z'/%3E%3C/svg%3E")}
+
+/* Barra superior navy (ref. 1) solo en escritorio: en móvil robaría el
+   primer pantallazo y el header ya trae WhatsApp. */
+.utility-bar{display:none}
+@media (min-width:768px){
+  .utility-bar{display:block;background:linear-gradient(90deg,#041d50,#062d70 55%,#0a4ea8);color:#dbeafe;font-size:.8rem;font-weight:700}
+  .utility-bar-inner{width:min(1180px,calc(100% - 48px));margin:0 auto;min-height:38px;display:flex;align-items:center;justify-content:space-between;gap:18px}
+  .utility-zones{display:inline-flex;align-items:center;gap:8px;letter-spacing:.02em}
+  .utility-zones svg{color:#8fd0f5}
+  .utility-phone{display:inline-flex;align-items:center;gap:8px;min-height:38px;color:#fff;font-weight:800}
+  .utility-phone:hover{text-decoration:underline;text-underline-offset:4px}
+}
+.desktop-nav a{position:relative}
+.desktop-nav a::after{content:"";position:absolute;left:0;right:100%;bottom:6px;height:3px;border-radius:2px;background:var(--brand-grad);transition:right .25s ease}
+.desktop-nav a:hover::after,.desktop-nav a[aria-current="page"]::after{right:0}
+
+/* Eyebrows como píldora con sparkle, el mismo lenguaje del hero. */
+.section-heading>p,.section-heading-row p{display:inline-flex;align-items:center;gap:8px;padding:8px 15px 8px 12px;border:1px solid #cfe2f4;border-radius:999px;background:rgba(255,255,255,.94);box-shadow:0 10px 24px rgba(13,70,140,.08);color:var(--navy);letter-spacing:.1em}
+.section-heading>p::before,.section-heading-row p::before{content:"";width:13px;height:13px;flex:0 0 13px;background:var(--spark) center/contain no-repeat}
+.how .section-heading>p{border-color:rgba(255,255,255,.28);background:rgba(255,255,255,.1);color:#eaf4ff;box-shadow:none}
+.how .section-heading>p::before{background-image:var(--spark-light)}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;padding:8px 15px 8px 12px;border:1px solid rgba(255,255,255,.35);border-radius:999px;background:rgba(255,255,255,.12)}
+.eyebrow::before{content:"";width:13px;height:13px;flex:0 0 13px;background:var(--spark-light) center/contain no-repeat}
+.blog-hero .eyebrow,.article .eyebrow{border-color:#cfe2f4;background:rgba(255,255,255,.94);color:var(--navy);box-shadow:0 10px 24px rgba(13,70,140,.08)}
+.blog-hero .eyebrow::before,.article .eyebrow::before{background-image:var(--spark)}
+
+/* Servicios: foto en arco con anillo desplazado e icono en círculo. */
+.services::before{background:radial-gradient(560px 300px at 92% 0,rgba(127,196,234,.28),rgba(127,196,234,0) 62%),linear-gradient(180deg,#eef6ff,#e2effc)}
+.service-card{padding:12px 12px 6px;border-radius:28px;overflow:visible}
+.service-media{position:relative;overflow:hidden;border:1px solid #cfe2f4;border-radius:130px 130px 18px 18px;box-shadow:7px 7px 0 rgba(13,95,214,.13);background:#dcecf9}
+.service-photo{height:158px;border-radius:0}
+.service-card:last-child .service-photo{height:178px}
+.service-icon{position:absolute;left:14px;bottom:14px;display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:rgba(255,255,255,.97);color:var(--blue-2);box-shadow:0 12px 26px rgba(6,45,112,.22)}
+.service-card h3{padding:15px 8px 0}
+.service-card p{padding:0 8px}
+.service-card a{margin:4px 8px 12px}
+
+/* Proceso: numerales 01/02/03 con presencia (Antixor) sobre el navy. */
+.how::before{background:radial-gradient(620px 360px at 90% -4%,rgba(16,112,176,.55),rgba(16,112,176,0) 62%),radial-gradient(rgba(255,255,255,.1) 1.5px,transparent 1.7px),linear-gradient(165deg,#03163d,#062d70 55%,#0a4ea8);background-size:auto,24px 24px,auto}
+.steps article{border-radius:24px}
+.steps article>span{display:block;width:auto;height:auto;border-radius:0;background:linear-gradient(120deg,#8fd0f5,#fff);-webkit-background-clip:text;background-clip:text;color:transparent;box-shadow:none;font-size:2.7rem;letter-spacing:-.03em;line-height:1}
+.trust-strip article>span{border-radius:50%}
+
+/* Banda WhatsApp y Trabaja: sparkles y arco decorativo. */
+.quote-band::before{content:"";position:absolute;left:22px;top:20px;width:26px;height:26px;background:var(--spark-light) center/contain no-repeat;opacity:.85;pointer-events:none}
+.quote-band .eyebrow{margin-left:38px}
+.work-graphic::after{left:auto;right:-70px;bottom:-90px;width:250px;height:330px;border:2px solid rgba(143,208,245,.4);border-radius:999px 999px 34px 34px}
+.work-points span{display:flex;align-items:center;gap:8px}
+.work-points svg{flex:0 0 auto;width:20px;height:20px;padding:4px;border-radius:50%;background:rgba(255,255,255,.14);color:#bfe0f7}
+
+/* PWA: icono en círculo con anillo, pasos con numeral de marca. */
+.install::before{background:radial-gradient(520px 300px at 4% 0,rgba(127,196,234,.3),rgba(127,196,234,0) 62%),linear-gradient(180deg,#f2f8ff,#e7f2fd)}
+.install-card{border-radius:28px}
+.install-card-head>span{border-radius:50%;border:1px solid #cfe2f4;box-shadow:0 10px 22px rgba(13,70,140,.12)}
+.install-card li b{border-radius:50%}
+
+/* Pie: línea de marca arriba y sparkle junto a la marca. */
+.footer{position:relative}
+.footer::before{content:"";position:absolute;left:0;right:0;top:0;height:5px;background:var(--brand-grad)}
+@media (prefers-reduced-motion:reduce){
+  .desktop-nav a::after{transition:none}
+}
+
+.quote-band .eyebrow::before,.work-copy .eyebrow::before{background:var(--spark-light) center/contain no-repeat}

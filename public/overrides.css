@@ -95,3 +95,26 @@
   .blog-photo,.blog-list article>a svg,.blog-teaser article>a svg{transition:none}
   .blog-list article:hover .blog-photo,.blog-teaser article:hover .blog-photo{transform:none}
 }
+
+/* ===== Sitio completo 2026-12-15: blog y banners en el sistema del hero ===== */
+.blog-hero{position:relative}
+.blog-hero::after{content:"";position:absolute;right:4%;top:18%;width:30px;height:30px;background:var(--spark,none) center/contain no-repeat;opacity:.8;pointer-events:none}
+.blog-list article,.blog-teaser article{padding:12px 12px 6px;border-radius:28px;overflow:visible}
+.blog-media{overflow:hidden;border:1px solid #cfe2f4;border-radius:130px 130px 18px 18px;box-shadow:7px 7px 0 rgba(13,95,214,.13);background:#dcecf9}
+.blog-photo{height:190px;border-radius:0;margin:0}
+.blog-list article>p:first-of-type,.blog-teaser article>p:first-of-type{display:inline-block;margin:16px 8px 0;padding:6px 12px;border:1px solid #cfe2f4;border-radius:999px;background:#f2f8ff;color:var(--navy,#062d70);letter-spacing:.1em}
+.blog-list h2,.blog-teaser h3{padding:10px 8px 0}
+.blog-list h2+p{padding:0 8px}
+.blog-list article>a,.blog-teaser article>a{margin:2px 8px 14px}
+.article-hero{margin:26px 0 30px;padding:0 10px 10px 0}
+.article-hero-img{width:100%;height:clamp(240px,42vw,400px);object-fit:cover;border:1px solid #cfe2f4;border-radius:170px 170px 26px 26px;box-shadow:10px 10px 0 rgba(13,95,214,.13)}
+.article h2{position:relative;padding-left:30px}
+.article h2::before{content:"";position:absolute;left:0;top:.18em;width:19px;height:19px;background:var(--spark,none) center/contain no-repeat}
+.campaign-banner{border-radius:30px}
+.campaign-banner-kicker{display:inline-flex;align-items:center;gap:7px}
+.campaign-banner-kicker::before{content:"";width:12px;height:12px;background:var(--spark,none) center/contain no-repeat}
+.campaign-banner-distributor .campaign-banner-kicker::before{background-image:var(--spark-light,none)}
+.band-pair{border-radius:32px}
+@media (prefers-reduced-motion:reduce){
+  .blog-photo{transition:none}
+}
