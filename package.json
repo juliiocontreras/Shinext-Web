@@ -1,1 +1,19 @@
-{"dependencies":{"firebase":"^12.4.0"},"description":"Shinext — marketplace de proveedores de limpieza en Saltillo. Frontend TypeScript + Vite para Cloudflare Pages.","devDependencies":{"typescript":"~5.9.2","vite":"^6.4.0"},"name":"shinext-web","private":true,"scripts":{"build":"tsc -b && vite build","dev":"vite","preview":"vite preview","test":"node --test tests/ui/*.test.mjs tests/seo/*.test.mjs","test:ui":"node --test tests/ui/*.test.mjs","typecheck":"tsc --noEmit"},"type":"module","version":"2.0.0"}
+{
+  "description": "Shinext — marketplace de proveedores de limpieza en Saltillo. Frontend TypeScript + Vite para Cloudflare Pages.",
+  "devDependencies": {
+    "typescript": "~5.9.2",
+    "vite": "^6.4.0"
+  },
+  "name": "shinext-web",
+  "private": true,
+  "scripts": {
+    "build": "tsc -b && vite build",
+    "dev": "vite",
+    "preview": "vite preview",
+    "test": "node --test tests/ui/*.test.mjs tests/seo/*.test.mjs",
+    "test:ui": "node --test tests/ui/*.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "version": "2.0.0"
+}

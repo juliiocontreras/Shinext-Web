@@ -320,9 +320,9 @@ export type CrmRole =
   | "worker";
 
 /** Valor de fecha que puede venir de D1 (ISO) o de un input. */
-export type DateLike = { toDate: () => Date } | string | Date | number | null | undefined;
+export type DateLike = string | Date | number | null | undefined;
 
-/** Error de API (Worker Cloudflare o Firebase) con mensaje legible. */
+/** Error de API (Worker Cloudflare) con mensaje legible. */
 export interface ApiErrorBody {
   error?: string;
   [key: string]: unknown;
@@ -332,17 +332,6 @@ declare global {
   interface Window {
     dataLayer?: Array<Record<string, unknown>>;
     ShinextBanners?: Banner[];
-    SHINEXT_FIREBASE_CONFIG?: FirebaseConfig;
-    SHINEXT_FIREBASE_CAPABILITIES?: { functions?: boolean; storage?: boolean };
-    __SHINEXT_FIREBASE_EMULATORS_CONNECTED__?: boolean;
   }
 }
 
-export interface FirebaseConfig {
-  apiKey: string;
-  authDomain: string;
-  projectId: string;
-  storageBucket: string;
-  messagingSenderId?: string;
-  appId: string;
-}

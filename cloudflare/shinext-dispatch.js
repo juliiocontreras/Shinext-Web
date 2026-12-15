@@ -2,8 +2,6 @@ const ALLOWED_ORIGINS=new Set([
   "https://shinext.site",
   "https://www.shinext.site",
   "https://shinext.pages.dev",
-  "https://shinex-e0c1f.web.app",
-  "https://shinex-e0c1f.firebaseapp.com",
   "http://localhost:5000",
   "http://127.0.0.1:5000",
 ]);

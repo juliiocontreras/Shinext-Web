@@ -4,7 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 
 const repoRoot = new URL("../../", import.meta.url);
 const TEXT_FILES = /\.(html|js|mjs|ts|json|css|md|txt|xml|yml|yaml|webmanifest|rules|toml)$/i;
-const IGNORED_DIRS = new Set(["node_modules", ".git", "lib", ".firebase", ".tmp"]);
+const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "validation", ".wrangler", ".tmp"]);
 
 async function walk(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -35,7 +35,7 @@ test("ningún archivo versionado contiene credenciales de Google", async () => {
   assert.deepEqual(offenders, [], `no se deben versionar credenciales: ${offenders.join(", ")}`);
 });
 
-test("la configuración de Firebase se obtiene de Hosting y no del repositorio", async () => {
+test("ningún archivo incrusta una API key de Google", async () => {
   const files = await walk(repoRoot);
   for (const file of files) {
     if (!/\.(html|js|mjs)$/i.test(file.pathname)) continue;

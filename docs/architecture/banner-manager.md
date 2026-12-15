@@ -1,45 +1,30 @@
-# Shinext Banner Manager — Firebase-ready model
+# Shinext Banner Manager — modelo en Cloudflare
 
-## Purpose
-Allow Shinext to create, schedule and place multiple campaign banners without editing public page markup.
+Crear, programar y colocar campañas (banners) y videos del blog sin
+editar el HTML público.
 
-## Banner document
-Recommended Firestore collection: `banners/{bannerId}`
+## Dónde vive
 
-```json
-{
-  "id": "distribuidores-01",
-  "type": "distributor",
-  "placement": "distributor",
-  "title": "¿Eres distribuidor de productos de limpieza?",
-  "text": "Buscamos alianzas con proveedores.",
-  "cta": "Contáctanos",
-  "href": "https://wa.me/522291437041",
-  "image": null,
-  "active": true,
-  "audience": "both",
-  "device": "all",
-  "startsAt": null,
-  "endsAt": null,
-  "priority": 10,
-  "campaignId": "proveedores-2026"
-}
-```
+- Datos: D1 `shinext-operations`, tablas `banner_campaigns` y
+  `media_embeds` (esquema en `cloudflare/schema-content.sql`).
+- Lectura pública: `shinext-dispatch` — `GET /banners`
+  (filtro `?placement=`) y `GET /media?slug=`. Solo registros activos,
+  públicos y dentro de vigencia, ordenados por prioridad, sin campos
+  internos. Cacheable.
+- Edición: módulo Contenido del CRM contra `shinext-admin`
+  (`/content/banners`, `/content/media`), protegido por el permiso
+  `manage_content` del acceso propio. Cada cambio queda en auditoría.
+- Frontend: la home lee `GET /banners` y conserva el fallback local
+  (banda Guía+Alianzas) si no hay campañas o la lectura falla; los
+  artículos leen `GET /media?slug=`.
 
-## Supported placements
-- `hero`
-- `services`
-- `cta`
-- `blog`
-- `distributor`
+## Reglas
 
-The public renderer must show only active records whose placement and device target match the visitor.
-
-## Future security model
-- Admin/operations/reviewer roles may create and update banners.
-- Public visitors may read only publishable/active banner data.
-- Campaign editing must never expose Firebase administrative credentials in the browser.
-- Storage images should use controlled public/read URLs or Firebase-hosted assets as appropriate.
-
-## Analytics
-Every displayed banner receives `banner_impression`; clicks receive `banner_click`. Include `banner_id`, `banner_type`, `banner_placement`, `campaignId` and `page_location` so campaign performance can later be analyzed in GA4/Google Ads/Firebase analytics.
+- Placements vivos: `services`, `cta`, `blog` y `distributor`
+  (`hero` se acepta en la API por compatibilidad pero la home ya no
+  lo renderiza).
+- Enlaces seguros: solo rutas internas (`/`, `#`) o `https`.
+- Videos: YouTube se normaliza a `youtube-nocookie` y TikTok al
+  reproductor oficial; URLs no oficiales se rechazan.
+- Ninguna credencial administrativa llega al navegador: la edición
+  exige sesión del CRM con permiso y se valida en servidor.

@@ -5,7 +5,6 @@ import { readFile } from "node:fs/promises";
 // Auditoría visual completa 2026-11-30 (390 y 1440 px, página por página).
 // Defectos encontrados y su contrato:
 
-const firebaseClient = await readFile(new URL("../../src/lib/firebase-client.ts", import.meta.url), "utf8");
 const portalTs = await readFile(new URL("../../src/portal/portal.ts", import.meta.url), "utf8");
 const portalCss = await readFile(new URL("../../public/portal/portal.css", import.meta.url), "utf8");
 const crmCss = await readFile(new URL("../../public/crm/crm.css", import.meta.url), "utf8");
@@ -13,15 +12,9 @@ const solicitarCss = await readFile(new URL("../../public/solicitar/solicitar.cs
 const seguimientoCss = await readFile(new URL("../../public/seguimiento/seguimiento.css", import.meta.url), "utf8");
 const trabajaCss = await readFile(new URL("../../public/trabaja/trabaja.css", import.meta.url), "utf8");
 
-// /portal/ y /crm/ mostraban el texto crudo "JSON.parse: unexpected character…"
-// a pantalla completa: en Pages, /__/firebase/init.json NO existe y el
-// fallback sirve index.html con 200, así que response.json() reventaba.
-test("la config de Firebase inválida se traduce a error humano, nunca JSON crudo", () => {
-  assert.match(firebaseClient, /catch \{\s*\n?\s*throw new FirebaseUnavailableError/);
-  assert.match(firebaseClient, /apiKey" in parsed/);
-  assert.doesNotMatch(firebaseClient, /return \(await response\.json\(\)\) as FirebaseConfig/);
-  // Fase 4: el portal ya no inicializa Firebase; el error humano viene
-  // del cliente propio (auth-client) y nunca llega JSON crudo.
+// El portal y el CRM ya no inicializan Firebase (migración a Cloudflare):
+// el error humano viene del cliente propio (auth-client).
+test("el portal no inicializa Firebase ni muestra JSON crudo", () => {
   assert.doesNotMatch(portalTs, /from "firebase\//);
   assert.doesNotMatch(portalTs, /getFirebase/);
 });

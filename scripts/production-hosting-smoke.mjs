@@ -32,13 +32,4 @@ assert.equal(robots.response.ok, true, `robots.txt: HTTP ${robots.response.statu
 assert.match(robots.text, /Disallow:\s*\/crm\//i, "robots.txt must disallow CRM");
 assert.match(robots.text, /Disallow:\s*\/portal\//i, "robots.txt must disallow Worker Portal");
 
-const firebaseInit = await get("/__/firebase/init.json", { cache: "no-store" });
-assert.equal(firebaseInit.response.ok, true, `Firebase Hosting init: HTTP ${firebaseInit.response.status}`);
-const firebaseConfig = JSON.parse(firebaseInit.text);
-for (const key of ["apiKey", "authDomain", "projectId", "appId"]) {
-  assert.equal(typeof firebaseConfig[key], "string", `Firebase config is missing ${key}`);
-  assert.ok(firebaseConfig[key].length > 0, `Firebase config has empty ${key}`);
-}
-assert.equal(firebaseConfig.projectId.startsWith("demo-"), false, "Production must not use a demo Firebase project");
-
-console.log(`Production Hosting smoke checks passed for ${base} (${firebaseConfig.projectId}).`);
+console.log(`Production smoke checks passed for ${base}.`);
