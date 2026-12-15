@@ -460,29 +460,47 @@ async function sendPasswordEmail(env, account, token, purpose) {
   ].join("\n");
   const html = `<p>${intro}</p><p><a href="${link}">Fijar mi contraseña</a></p><p>${validity}</p><p>Si no reconoces este correo, ignóralo: tu cuenta sigue igual.</p><p>Shinext · Limpieza profesional en Saltillo</p>`;
 
-  if (!env.RESEND_API_KEY) {
+  const from = clean(env.MAIL_FROM, 200) || "Shinext <no-reply@tapmarketing.site>";
+  // Proveedor de correo: Sender si hay SENDER_API_KEY (decisión de Julio
+  // 2026-12-15, remitente @shinext.site); si no, Resend como hasta ahora.
+  const useSender = Boolean(env.SENDER_API_KEY);
+  if (!useSender && !env.RESEND_API_KEY) {
     await audit(env, "auth.email_skipped", null, "account", account.id, {
-      reason: "missing_resend_key",
+      reason: "missing_mail_key",
       purpose,
     });
     return false;
   }
-  const base = clean(env.RESEND_API_BASE, 200) || "https://api.resend.com";
   try {
-    const response = await fetch(`${base}/emails`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${env.RESEND_API_KEY}`,
-      },
-      body: JSON.stringify({
-        from: clean(env.MAIL_FROM, 200) || "Shinext <no-reply@tapmarketing.site>",
-        to: account.email,
-        subject,
-        text,
-        html,
-      }),
-    });
+    let response;
+    if (useSender) {
+      const match = from.match(/^(.*?)\s*<([^>]+)>$/);
+      const senderBase = clean(env.SENDER_API_BASE, 200) || "https://api.sender.net";
+      response = await fetch(`${senderBase}/v2/message/send`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${env.SENDER_API_KEY}`,
+        },
+        body: JSON.stringify({
+          from: match ? { name: match[1], email: match[2] } : { email: from },
+          to: { email: account.email },
+          subject,
+          text,
+          html,
+        }),
+      });
+    } else {
+      const base = clean(env.RESEND_API_BASE, 200) || "https://api.resend.com";
+      response = await fetch(`${base}/emails`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        },
+        body: JSON.stringify({ from, to: account.email, subject, text, html }),
+      });
+    }
     if (!response.ok) {
       await audit(env, "auth.email_failed", null, "account", account.id, {
         status: response.status,
