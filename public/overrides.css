@@ -66,3 +66,32 @@
   .campaign-banner,.blog-list article,.blog-teaser article{transition:none}
   .campaign-banner:hover,.blog-list article:hover,.blog-teaser article:hover{transform:none}
 }
+
+/* ===== Upgrade 2 de diseño 2026-12-15: banda Guía+Alianzas y blog ===== */
+/* Guía y Alianzas dejan de ser dos banners apilados: una sola banda de dos
+   mitades (clara / navy) con radios exteriores. */
+.band-pair{display:grid;margin-top:6px;margin-bottom:84px;border-radius:28px;overflow:hidden;box-shadow:0 26px 58px rgba(4,37,89,.18)}
+.band-pair .banner-slot{min-height:0;display:grid}
+.band-pair .campaign-banner{margin:0;height:100%;border:0;border-radius:0;box-shadow:none}
+.band-pair .campaign-banner:hover{transform:none;box-shadow:none}
+.band-pair .campaign-banner-copy{padding:26px 24px 28px 28px;align-content:center}
+@media(min-width:760px){
+  .band-pair{grid-template-columns:1fr 1fr}
+  .band-pair .campaign-banner-copy{padding:34px 34px 36px 38px}
+}
+
+/* Blog: foto protagonista de borde a borde, como en servicios. */
+.blog-teaser{padding-top:78px;padding-bottom:64px}
+.blog-list article,.blog-teaser article{padding:0;overflow:hidden}
+.blog-photo{height:184px;border-radius:0;margin:0;transition:transform .55s ease}
+.blog-list article:hover .blog-photo,.blog-teaser article:hover .blog-photo{transform:scale(1.05)}
+.blog-list article>p,.blog-teaser article>p{padding:18px 22px 0}
+.blog-list h2+p{padding:0 22px}
+.blog-list h2,.blog-teaser h3{padding:0 22px}
+.blog-list article>a,.blog-teaser article>a{display:inline-flex;align-items:center;gap:4px;margin:2px 22px 18px}
+.blog-list article>a svg,.blog-teaser article>a svg{transition:transform .2s ease}
+.blog-list article>a:hover svg,.blog-teaser article>a:hover svg{transform:translateX(3px)}
+@media (prefers-reduced-motion:reduce){
+  .blog-photo,.blog-list article>a svg,.blog-teaser article>a svg{transition:none}
+  .blog-list article:hover .blog-photo,.blog-teaser article:hover .blog-photo{transform:none}
+}

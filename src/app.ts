@@ -81,18 +81,6 @@ document.querySelectorAll<HTMLElement>("[data-conversion]").forEach((element) =>
 // conectado y Firebase está disponible en el despliegue.
 window.ShinextBanners = window.ShinextBanners || [
   {
-    id: "hero-limpieza-01",
-    type: "promotion",
-    placement: "hero",
-    title: "Tu espacio limpio empieza aquí.",
-    text: "Solicita limpieza profesional en Saltillo y recibe seguimiento de Shinext.",
-    cta: "Solicitar limpieza",
-    href: "#solicitar",
-    active: true,
-    audience: "client",
-    device: "all",
-  },
-  {
     id: "blog-guia-01",
     type: "content",
     placement: "blog",

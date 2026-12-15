@@ -150,3 +150,110 @@ a,button{-webkit-tap-highlight-color:transparent}
   .button,.hero-alt,.header-contact,.service-card,.steps article,.trust-strip article,.install-card,.install-button,.site-header,.footer-inner a,.desktop-nav a{transition:none}
   .button:hover,.hero-alt:hover,.header-contact:hover,.service-card:hover,.steps article:hover,.trust-strip article:hover,.install-card:hover,.install-button:hover{transform:none}
 }
+
+/* ===== Upgrade 2 de diseño 2026-12-15 (editorial) =====
+   Acento de identidad: el degradado real del logo, muestreado del webp
+   (#1070b0 dominante, x en navy #202050; no hay turquesa en el archivo).
+   Hero fotográfico sin plantilla, encabezados editoriales a la izquierda,
+   Proceso sobre navy y pie compacto. Sin datos nuevos. */
+:root{--logo-blue:#1070b0;--brand-grad:linear-gradient(90deg,#1a70b6,#0d5fd6 55%,#062d70)}
+::selection{background:#bfe0f7;color:var(--ink)}
+:focus-visible{outline-color:rgba(16,112,176,.65)}
+
+/* Titular con subrayado de marca (el marcador anterior casi no se veía). */
+.hero h1 .hl{background-image:var(--brand-grad);background-repeat:no-repeat;background-size:100% .15em;background-position:0 97%;padding-bottom:.05em;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.location-line::before,.eyebrow::before{width:28px;height:3px;border-radius:2px;background:var(--brand-grad)}
+.quote-band .eyebrow::before,.work-copy .eyebrow::before{background:linear-gradient(90deg,#7fc4ea,#fff)}
+
+/* Hero editorial: foto grande protagonista, retrato acento y UNA ficha de
+   confianza (la tira de beneficios repetía lo mismo y salió del HTML). */
+.hero{gap:20px}
+.hero-visual{min-height:430px;border-radius:30px;background:#062d70;box-shadow:0 30px 68px rgba(4,37,89,.3)}
+.hero-visual::before{inset:0 0 auto 0;height:6px;background:var(--brand-grad);background-image:var(--brand-grad);opacity:1;z-index:4}
+.hero-visual::after{inset:auto 0 0 0;width:auto;height:58%;border:0;border-radius:0;background:linear-gradient(180deg,rgba(3,22,61,0),rgba(3,22,61,.62));z-index:1}
+.hero-shape{display:none}
+.hero-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 62%}
+.worker-frame{left:16px;bottom:16px;width:158px;padding:0;border-radius:22px;background:transparent;transform:none;box-shadow:0 0 0 3px #fff,0 0 0 6px rgba(16,112,176,.9),0 24px 48px rgba(2,16,44,.5);z-index:3;overflow:hidden}
+.worker-frame img{height:212px;border-radius:19px}
+.hero-proof{position:absolute;right:16px;bottom:16px;z-index:3;display:flex;gap:10px;align-items:center;max-width:196px;padding:12px 14px;border-radius:18px;background:rgba(255,255,255,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 18px 40px rgba(3,26,72,.32)}
+.hero-proof-icon{display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;border-radius:11px;background:linear-gradient(140deg,#1a70b6,#0d5fd6);color:#fff}
+.hero-proof-copy strong,.hero-proof-copy span{display:block}
+.hero-proof-copy strong{font-size:.84rem;line-height:1.25;color:var(--ink)}
+.hero-proof-copy span{margin-top:2px;font-size:.7rem;line-height:1.35;color:var(--muted)}
+
+/* Encabezados editoriales: izquierda, regla de marca, contraste de tamaños. */
+.section-heading{text-align:left;max-width:none;margin:0 0 30px}
+.section-heading>p{display:flex;align-items:center;gap:10px;padding:0;border:0;background:transparent;box-shadow:none;color:var(--blue)}
+.section-heading>p::before{content:"";width:28px;height:3px;border-radius:2px;background:var(--brand-grad)}
+.services .section-heading h2{font-size:clamp(2.3rem,8.5vw,3.7rem)}
+.how .section-heading h2{font-size:clamp(2.1rem,7.5vw,3.3rem)}
+.install .section-heading h2{font-size:clamp(1.9rem,6.5vw,2.8rem)}
+.blog-teaser .section-heading h2{font-size:clamp(2rem,7vw,3rem)}
+.section-heading-row{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.heading-action{display:inline-flex;align-items:center;gap:5px;min-height:44px;padding:8px 2px;font-weight:900;font-size:.92rem;color:var(--navy)}
+.heading-action:hover{text-decoration:underline;text-underline-offset:4px}
+
+/* Servicios: foto protagonista de borde a borde, zoom sutil en hover. */
+.services{padding:78px 0 72px}
+.service-card{padding:0;overflow:hidden;border-radius:24px}
+.service-photo{height:150px;border-radius:0;margin:0;transition:transform .55s ease}
+.service-card:hover .service-photo{transform:scale(1.06)}
+.service-card:last-child .service-photo{height:172px}
+.service-card h3{padding:16px 18px 0;font-size:1.06rem}
+.service-card p{padding:0 18px}
+.service-card a{display:inline-flex;align-items:center;gap:4px;margin:4px 18px 14px;min-height:42px}
+.service-card a svg{transition:transform .2s ease}
+.service-card a:hover svg{transform:translateX(3px)}
+
+/* Proceso sobre navy: el momento oscuro que faltaba. */
+.how{position:relative;isolation:isolate;padding:80px 0 72px;color:#fff}
+.how::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:100vw;transform:translateX(-50%);z-index:-1;background:radial-gradient(620px 360px at 90% -4%,rgba(16,112,176,.55),rgba(16,112,176,0) 62%),linear-gradient(165deg,#03163d,#062d70 55%,#0a4ea8)}
+.how .section-heading>p{color:#9fc8ee}
+.how .section-heading>p::before{background:linear-gradient(90deg,#7fc4ea,#fff)}
+.how .section-heading h2{color:#fff}
+.steps::before{background:repeating-linear-gradient(90deg,rgba(159,200,238,.55) 0 8px,transparent 8px 16px)}
+.steps article{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.17);box-shadow:none;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.steps article:hover{box-shadow:0 24px 46px rgba(2,16,44,.35)}
+.steps article>span{background:linear-gradient(140deg,#1a70b6,#0d5fd6);box-shadow:0 12px 24px rgba(2,16,44,.4)}
+.steps h3{color:#fff}
+.steps p{color:#c4d8f2}
+
+/* Compromisos integrados en Proceso: sin tarjetas, con divisores. */
+.trust-strip{margin-top:36px;padding-top:28px;border-top:1px solid rgba(255,255,255,.17);gap:18px}
+.trust-strip article{padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+.trust-strip article:hover{transform:none;box-shadow:none}
+.trust-strip article>span{flex:0 0 42px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);color:#bfe0f7}
+.trust-strip b{color:#fff}
+.trust-strip small{color:#b9cfe9}
+
+.install{padding:78px 0 72px}
+.quote-band{margin-top:76px}
+.work-band{margin-top:76px}
+
+/* Pie compacto de vuelta, sin perder servicios ni zonas. */
+.footer{padding:20px 20px 14px}
+.footer-inner{gap:12px 18px}
+.footer-brand{display:flex;align-items:center;gap:14px}
+.footer-brand img{width:92px;height:40px;flex:0 0 auto}
+.footer-brand p{margin:0;font-size:.78rem;line-height:1.45}
+.footer-inner>div:not(.footer-brand)>b{margin-bottom:3px;font-size:.82rem}
+.footer-inner a{min-height:24px;font-size:.83rem}
+.footer-inner>div.footer-links{gap:0;padding-top:10px}
+.footer-links a{min-height:24px;font-size:.82rem}
+.copyright{margin-top:10px;padding-top:10px;font-size:.78rem}
+
+@media (prefers-reduced-motion:reduce){
+  .service-photo,.service-card a svg{transition:none}
+  .service-card:hover .service-photo{transform:none}
+}
+
+/* Upgrade 2, ajustes tras render: eyebrow del blog (el p va dentro de un
+   div en el encabezado con acción), ficha del hero sin solape en móvil y
+   sin conector punteado sobre tarjetas translúcidas. */
+.section-heading-row p{margin:0 0 12px;text-transform:uppercase;letter-spacing:.12em;font-size:.72rem;font-weight:900;color:var(--blue);display:flex;align-items:center;gap:10px}
+.section-heading-row p::before{content:"";width:28px;height:3px;border-radius:2px;background:var(--brand-grad)}
+.worker-frame{width:148px}
+.worker-frame img{height:198px}
+.hero-proof{max-width:172px;padding:11px 12px}
+.steps::before{display:none}
+.footer-inner{gap:10px 18px}
