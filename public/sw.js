@@ -1,11 +1,11 @@
-const CACHE = 'shinext-shell-v16';
+const CACHE = 'shinext-shell-v18';
 // v14: segunda pasada de diseño 2026-12-15 (hero editorial, Proceso navy,
 // banners consolidados, pie compacto). v13: upgrade de diseño 2026-12-15 (hero con tarjetas flotantes, ritmo de
 // secciones, banner distintivo, reveal) — los teléfonos descartan la shell v12.
 // v12: rediseño (Archivo, sin amarillo, fotos en servicios y blog) — obliga a
 // descartar la shell vieja que los teléfonos ya tenían guardada.
 // v10: los bundles JS los genera Vite con hash y no van en la SHELL; se sirven por red.
-const SHELL = ['/', '/solicitar/', '/solicitar/solicitar.css', '/proveedores/', '/proveedores/proveedores.css', '/blog/', '/blog/limpieza-profunda-vs-mantenimiento/', '/blog/checklist-limpieza-airbnb-saltillo/', '/blog/limpieza-de-oficinas-en-saltillo/', '/styles.css', '/styles-desktop.css', '/overrides.css', '/manifest.webmanifest', '/brand/shinext-logo.webp', '/brand/shinext-icon-192.png', '/images/worker-cutout.webp'];
+const SHELL = ['/', '/solicitar/', '/solicitar/solicitar.css', '/proveedores/', '/proveedores/proveedores.css', '/blog/', '/blog/limpieza-profunda-vs-mantenimiento/', '/blog/checklist-limpieza-airbnb-saltillo/', '/blog/limpieza-de-oficinas-en-saltillo/', '/styles.css', '/styles-desktop.css', '/overrides.css', '/manifest.webmanifest', '/brand/shinext-logo.webp', '/brand/shinext-icon-192.png', '/images/hero-worker.webp'];
 const SHELL_PATHS = new Set(SHELL);
 const PRIVATE_PREFIXES = ['/crm/', '/portal/', '/__/', '/seguimiento/'];
 

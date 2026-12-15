@@ -106,3 +106,35 @@
   .worker-cutout{left:11%;width:296px}
   .worker-shadow{left:11%;width:330px}
 }
+
+/* Hero referencias 2026-12-15 (escritorio): arco mayor con aire para
+   insignia y chips sin tapar rostro ni cubeta. */
+@media (min-width:768px){
+  .hero-visual{min-height:620px}
+  .hero-arch-wrap{top:26px;bottom:34px;width:min(78%,452px)}
+  .hero-arch-wrap::before{transform:translate(18px,16px)}
+  .hero-chip-approved{top:15%;right:0;max-width:222px}
+  .hero-chip-follow{left:0;bottom:11%;max-width:230px}
+  .hero-zone-badge{left:1%;top:14%;width:112px;height:112px}
+  .hero-zone-badge-core svg{width:30px;height:30px}
+  .hero-spark-a{left:9%;top:6%}
+  .hero-spark-b{right:6%;top:43%}
+  .hero-spark-c{right:12%;bottom:4%}
+  .service-marquee{margin-top:46px}
+  .service-marquee-group{gap:44px;padding:19px 22px 19px 44px}
+  .service-marquee-item{font-size:1.12rem}
+}
+@media (min-width:1080px){
+  .hero-visual{min-height:650px}
+  .hero-arch-wrap{width:min(76%,470px)}
+  .hero-chip-approved{right:1%}
+  .hero-chip-follow{left:1%}
+}
+@media (min-width:768px){
+  .hero-visual .hero-chip-approved{top:15%;right:0;bottom:auto;left:auto;max-width:222px}
+  .hero-visual .hero-chip-follow{top:auto;right:auto;bottom:11%;left:0;max-width:230px}
+}
+@media (min-width:1080px){
+  .hero-visual .hero-chip-approved{right:1%}
+  .hero-visual .hero-chip-follow{left:1%}
+}
