@@ -23,8 +23,17 @@
 //   SITE_URL          base para enlaces, por defecto https://shinext.site
 //   RESEND_API_BASE   por defecto https://api.resend.com (pruebas locales
 //                     apuntan a un mock; en producción no se define).
+// Acceso con Google (OAuth directo, sin Firebase, 2026-12-15):
+//   GOOGLE_CLIENT_ID      variable; sin ella el botón no se muestra.
+//   GOOGLE_CLIENT_SECRET  secreto; sin él /auth/google/* responde claro
+//                         y el login con correo nunca se rompe.
+//   Redirect URI registrada en Google Cloud Console:
+//     https://shinext-auth.juliiocontreras.workers.dev/auth/google/callback
+//   GOOGLE_AUTH_URL / GOOGLE_TOKEN_URL / GOOGLE_JWKS_URL solo para
+//   pruebas locales con mock; en producción no se definen.
 //
-// Esquema D1: cloudflare/schema-auth.sql (aplicado 2026-12-15).
+// Esquema D1: cloudflare/schema-auth.sql (aplicado 2026-12-15) +
+// cloudflare/schema-google.sql (índice google_sub y tokens efímeros).
 
 const ALLOWED_ORIGINS = new Set([
   "https://shinext.site",
@@ -921,6 +930,334 @@ async function sendResetLink(request, env, accountId) {
   return json(request, { ok: true, emailSent });
 }
 
+// ---------------------------------------------------------------------------
+// Acceso con Google (OAuth 2.0 authorization code + PKCE, sin Firebase).
+//
+// Google solo prueba identidad; la cuenta debe existir ya en Shinext
+// (prestadores nacen de Reclutamiento, personal lo crea el director):
+// un correo de Google sin cuenta NO crea cuenta sola. La primera vez se
+// vincula google_sub para que un cambio de correo en Google no rompa el
+// acceso. La sesión entregada es la propia (JWT + refresh rotativo).
+//
+// El callback vive en workers.dev y el sitio en shinext.site: los
+// tokens propios nunca viajan en la URL. El callback redirige al sitio
+// con un código de un solo uso (2 min, hasheado en D1) que el frontend
+// canjea por la sesión en POST /auth/google/exchange. Los errores
+// vuelven a la página de login como código (?google_error=...) que el
+// frontend traduce; nunca texto libre en la URL.
+// ---------------------------------------------------------------------------
+
+const GOOGLE_RETURN_PATHS = {
+  "/portal/": { login: "/portal/login", surface: "portal" },
+  "/crm/": { login: "/crm/login.html", surface: "crm" },
+};
+const GOOGLE_STATE_TTL_MS = 10 * 60 * 1000;
+const GOOGLE_CODE_TTL_MS = 2 * 60 * 1000;
+
+function googleConfigured(env) {
+  return Boolean(clean(env.GOOGLE_CLIENT_ID, 200) && clean(env.GOOGLE_CLIENT_SECRET, 500));
+}
+
+function siteUrl(env) {
+  return (clean(env.SITE_URL, 200) || "https://shinext.site").replace(/\/$/, "");
+}
+
+function googleRedirectUri(request) {
+  return `${new URL(request.url).origin}/auth/google/callback`;
+}
+
+function redirectTo(location) {
+  return new Response(null, { status: 302, headers: { Location: location } });
+}
+
+function googleErrorRedirect(env, returnPath, code) {
+  const login = GOOGLE_RETURN_PATHS[returnPath]?.login || "/portal/login";
+  return redirectTo(`${siteUrl(env)}${login}?google_error=${encodeURIComponent(code)}`);
+}
+
+async function capabilities(request, env) {
+  return json(request, { google: googleConfigured(env) });
+}
+
+async function googleStart(request, env, url) {
+  const returnPath = GOOGLE_RETURN_PATHS[url.searchParams.get("return")]
+    ? url.searchParams.get("return")
+    : "/portal/";
+  if (!googleConfigured(env)) return googleErrorRedirect(env, returnPath, "not_configured");
+  const ip = clientIp(request);
+  const windowMs = 15 * 60 * 1000;
+  if ((await attemptCount(env, `google:start:${ip}`, windowMs)) >= 20) {
+    return googleErrorRedirect(env, returnPath, "rate_limited");
+  }
+  await recordAttempt(env, `google:start:${ip}`, windowMs);
+
+  const state = randomToken(32);
+  const codeVerifier = randomToken(48);
+  const challenge = b64urlEncode(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codeVerifier))),
+  );
+  await env.DB.prepare(
+    "INSERT INTO google_auth_tokens(id,kind,token_hash,code_verifier,return_path,expires_at,created_at) VALUES(?,'state',?,?,?,?,?)",
+  )
+    .bind(
+      crypto.randomUUID(),
+      await sha256Hex(state),
+      codeVerifier,
+      returnPath,
+      new Date(Date.now() + GOOGLE_STATE_TTL_MS).toISOString(),
+      nowIso(),
+    )
+    .run();
+
+  const authUrl = new URL(clean(env.GOOGLE_AUTH_URL, 300) || "https://accounts.google.com/o/oauth2/v2/auth");
+  authUrl.searchParams.set("client_id", clean(env.GOOGLE_CLIENT_ID, 200));
+  authUrl.searchParams.set("redirect_uri", googleRedirectUri(request));
+  authUrl.searchParams.set("response_type", "code");
+  authUrl.searchParams.set("scope", "openid email profile");
+  authUrl.searchParams.set("state", state);
+  authUrl.searchParams.set("code_challenge", challenge);
+  authUrl.searchParams.set("code_challenge_method", "S256");
+  authUrl.searchParams.set("prompt", "select_account");
+  return redirectTo(authUrl.toString());
+}
+
+// JWKS de Google cacheado en memoria del isolate; si llega un kid que
+// no está, se refresca una vez (rotación de llaves de Google).
+let googleJwksCache = { keys: new Map(), fetchedAt: 0 };
+
+async function googleKey(env, kid) {
+  const fresh = Date.now() - googleJwksCache.fetchedAt < 60 * 60 * 1000;
+  if (!fresh || !googleJwksCache.keys.has(kid)) {
+    const jwksUrl = clean(env.GOOGLE_JWKS_URL, 300) || "https://www.googleapis.com/oauth2/v3/certs";
+    const response = await fetch(jwksUrl);
+    if (!response.ok) throw new Error("google_jwks");
+    const body = await response.json();
+    const keys = new Map();
+    for (const jwk of body.keys || []) {
+      if (jwk.kid && jwk.kty === "RSA") keys.set(jwk.kid, jwk);
+    }
+    googleJwksCache = { keys, fetchedAt: Date.now() };
+  }
+  return googleJwksCache.keys.get(kid) || null;
+}
+
+/** Verifica el ID token de Google (RS256/JWKS, aud/iss/exp). */
+async function verifyGoogleIdToken(env, idToken) {
+  const parts = String(idToken || "").split(".");
+  if (parts.length !== 3) throw new Error("google_token");
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[0])));
+    payload = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1])));
+  } catch {
+    throw new Error("google_token");
+  }
+  if (header.alg !== "RS256" || !header.kid) throw new Error("google_token");
+  const jwk = await googleKey(env, header.kid);
+  if (!jwk) throw new Error("google_token");
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const valid = await crypto.subtle.verify(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    b64urlDecode(parts[2]),
+    new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
+  );
+  const now = Math.floor(Date.now() / 1000);
+  const issuers = new Set(["accounts.google.com", "https://accounts.google.com"]);
+  if (
+    !valid ||
+    !issuers.has(payload.iss) ||
+    payload.aud !== clean(env.GOOGLE_CLIENT_ID, 200) ||
+    !payload.sub ||
+    !payload.exp ||
+    payload.exp <= now
+  ) {
+    throw new Error("google_token");
+  }
+  return payload;
+}
+
+async function googleCallback(request, env, url) {
+  // El return real sale del state guardado; si el state no sirve, el
+  // error vuelve al login del portal (superficie por defecto).
+  let returnPath = "/portal/";
+  const ip = clientIp(request);
+  const windowMs = 15 * 60 * 1000;
+  if ((await attemptCount(env, `google:callback:${ip}`, windowMs)) >= 20) {
+    return googleErrorRedirect(env, returnPath, "rate_limited");
+  }
+  await recordAttempt(env, `google:callback:${ip}`, windowMs);
+  if (!googleConfigured(env)) return googleErrorRedirect(env, returnPath, "not_configured");
+
+  if (url.searchParams.get("error")) {
+    return googleErrorRedirect(env, returnPath, "cancelled");
+  }
+  const code = clean(url.searchParams.get("code"), 500);
+  const state = clean(url.searchParams.get("state"), 200);
+  if (!code || !state) return googleErrorRedirect(env, returnPath, "failed");
+
+  const stateRow = await env.DB.prepare(
+    "SELECT id,code_verifier,return_path,expires_at,used_at FROM google_auth_tokens WHERE kind='state' AND token_hash=?",
+  )
+    .bind(await sha256Hex(state))
+    .first();
+  if (!stateRow || stateRow.used_at || Date.parse(stateRow.expires_at) <= Date.now()) {
+    await audit(env, "auth.google_rejected", null, null, null, { reason: "state" });
+    return googleErrorRedirect(env, returnPath, "failed");
+  }
+  returnPath = GOOGLE_RETURN_PATHS[stateRow.return_path] ? stateRow.return_path : "/portal/";
+  await env.DB.prepare("UPDATE google_auth_tokens SET used_at=? WHERE id=?")
+    .bind(nowIso(), stateRow.id)
+    .run();
+
+  // Intercambio del código por el ID token (con PKCE y secreto).
+  let payload;
+  try {
+    const tokenUrl = clean(env.GOOGLE_TOKEN_URL, 300) || "https://oauth2.googleapis.com/token";
+    const response = await fetch(tokenUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: clean(env.GOOGLE_CLIENT_ID, 200),
+        client_secret: clean(env.GOOGLE_CLIENT_SECRET, 500),
+        redirect_uri: googleRedirectUri(request),
+        grant_type: "authorization_code",
+        code_verifier: stateRow.code_verifier,
+      }).toString(),
+    });
+    if (!response.ok) throw new Error("google_exchange");
+    const tokens = await response.json();
+    payload = await verifyGoogleIdToken(env, tokens.id_token);
+  } catch {
+    await audit(env, "auth.google_failed", null, null, null, { returnPath });
+    return googleErrorRedirect(env, returnPath, "failed");
+  }
+
+  const sub = clean(payload.sub, 255);
+  const email = normalizeEmail(payload.email);
+  if (payload.email_verified !== true || !isEmail(email)) {
+    await audit(env, "auth.google_rejected", null, null, null, { reason: "unverified_email" });
+    return googleErrorRedirect(env, returnPath, "unverified_email");
+  }
+
+  const bySub = await env.DB.prepare(
+    "SELECT id,email,role,display_name,active,google_sub FROM accounts WHERE google_sub=?",
+  )
+    .bind(sub)
+    .first();
+  const byEmail = await env.DB.prepare(
+    "SELECT id,email,role,display_name,active,google_sub FROM accounts WHERE email=?",
+  )
+    .bind(email)
+    .first();
+
+  if (bySub && byEmail && bySub.id !== byEmail.id) {
+    await audit(env, "auth.google_rejected", null, "account", byEmail.id, { reason: "sub_conflict" });
+    return googleErrorRedirect(env, returnPath, "sub_conflict");
+  }
+  const account = bySub || byEmail;
+  if (!account) {
+    // Sin cuenta no hay acceso: prestadores nacen de Reclutamiento y el
+    // personal lo crea el director. Google no da de alta a nadie.
+    await audit(env, "auth.google_rejected", null, null, null, { reason: "no_account", email });
+    return googleErrorRedirect(env, returnPath, "no_account");
+  }
+  if (account.active !== 1) {
+    await audit(env, "auth.google_rejected", null, "account", account.id, { reason: "inactive" });
+    return googleErrorRedirect(env, returnPath, "inactive");
+  }
+  if (account.google_sub && account.google_sub !== sub) {
+    await audit(env, "auth.google_rejected", null, "account", account.id, { reason: "sub_conflict" });
+    return googleErrorRedirect(env, returnPath, "sub_conflict");
+  }
+
+  const surface = GOOGLE_RETURN_PATHS[returnPath].surface;
+  const surfaceOk = surface === "portal" ? account.role === "worker" : account.role !== "worker";
+  if (!surfaceOk) {
+    await audit(env, "auth.google_rejected", null, "account", account.id, {
+      reason: "wrong_surface",
+      returnPath,
+    });
+    return googleErrorRedirect(env, returnPath, "wrong_surface");
+  }
+
+  if (!account.google_sub) {
+    await env.DB.prepare("UPDATE accounts SET google_sub=?,updated_at=? WHERE id=?")
+      .bind(sub, nowIso(), account.id)
+      .run();
+    await audit(env, "auth.google_linked", account, "account", account.id, null);
+  }
+  if (!account.display_name && clean(payload.name, 120)) {
+    await env.DB.prepare("UPDATE accounts SET display_name=?,updated_at=? WHERE id=?")
+      .bind(clean(payload.name, 120), nowIso(), account.id)
+      .run();
+  }
+
+  const loginCode = randomToken(32);
+  await env.DB.prepare(
+    "INSERT INTO google_auth_tokens(id,kind,token_hash,account_id,return_path,expires_at,created_at) VALUES(?,'code',?,?,?,?,?)",
+  )
+    .bind(
+      crypto.randomUUID(),
+      await sha256Hex(loginCode),
+      account.id,
+      returnPath,
+      new Date(Date.now() + GOOGLE_CODE_TTL_MS).toISOString(),
+      nowIso(),
+    )
+    .run();
+  await audit(env, "auth.google_login", account, "account", account.id, { returnPath });
+  return redirectTo(
+    `${siteUrl(env)}${returnPath}?google_code=${encodeURIComponent(loginCode)}`,
+  );
+}
+
+/** Canjea el código de un solo uso del callback por la sesión propia. */
+async function googleExchange(request, env) {
+  const ip = clientIp(request);
+  const windowMs = 15 * 60 * 1000;
+  if ((await attemptCount(env, `google:exchange:${ip}`, windowMs)) >= 10) {
+    return json(request, { error: "Demasiados intentos. Espera unos minutos y vuelve a intentar." }, 429);
+  }
+  await recordAttempt(env, `google:exchange:${ip}`, windowMs);
+  const body = await readBody(request);
+  const code = clean(body.code, 200);
+  if (!code) return json(request, { error: "El acceso con Google venció. Intenta de nuevo." }, 400);
+  const row = await env.DB.prepare(
+    "SELECT id,account_id,expires_at,used_at FROM google_auth_tokens WHERE kind='code' AND token_hash=?",
+  )
+    .bind(await sha256Hex(code))
+    .first();
+  if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now()) {
+    return json(request, { error: "El acceso con Google venció. Intenta de nuevo." }, 400);
+  }
+  await env.DB.prepare("UPDATE google_auth_tokens SET used_at=? WHERE id=?")
+    .bind(nowIso(), row.id)
+    .run();
+  const account = await env.DB.prepare(
+    "SELECT id,email,role,display_name,active FROM accounts WHERE id=?",
+  )
+    .bind(row.account_id)
+    .first();
+  if (!account || account.active !== 1) {
+    return json(request, { error: "Inicia sesión." }, 401);
+  }
+  await clearAttempts(env, `login:email:${account.email}`);
+  await env.DB.prepare("UPDATE accounts SET last_login_at=? WHERE id=?")
+    .bind(nowIso(), account.id)
+    .run();
+  const session = await issueSession(env, account);
+  return json(request, { ...session, account: await publicAccount(env, account) });
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(request) });
@@ -930,6 +1267,10 @@ export default {
         return json(request, { ok: true, service: "shinext-auth" });
       }
       if (request.method === "POST" && url.pathname === "/auth/login") return await login(request, env);
+      if (request.method === "GET" && url.pathname === "/auth/capabilities") return await capabilities(request, env);
+      if (request.method === "GET" && url.pathname === "/auth/google/start") return await googleStart(request, env, url);
+      if (request.method === "GET" && url.pathname === "/auth/google/callback") return await googleCallback(request, env, url);
+      if (request.method === "POST" && url.pathname === "/auth/google/exchange") return await googleExchange(request, env);
       if (request.method === "POST" && url.pathname === "/auth/refresh") return await refresh(request, env);
       if (request.method === "POST" && url.pathname === "/auth/logout") return await logout(request, env);
       if (request.method === "POST" && url.pathname === "/auth/forgot") return await forgot(request, env);

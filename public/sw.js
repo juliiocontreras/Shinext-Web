@@ -1,4 +1,4 @@
-const CACHE = 'shinext-shell-v24';
+const CACHE = 'shinext-shell-v25';
 // v24: limpieza final de la migración (fase 6): sin SDK ni restos de
 // Firebase en el bundle; el backend completo vive en Cloudflare.
 // v21: contenido gestionado en Cloudflare (migración fase 2): banners y

@@ -7,7 +7,7 @@
 //
 // Todo en Cloudflare (migración fuera de Firebase, fases 1 y 4,
 // 2026-12-15): login y guard con el Worker shinext-auth (src/lib/
-// auth-client.ts), correo/contraseña —Google se suma después— y la
+// auth-client.ts), correo/contraseña y Google (OAuth directo), y la
 // operación completa (ofertas, servicios, notas, incidencias, ganancias,
 // insumos con foto y checklists) contra el Worker shinext-provider + D1.
 // Ya no queda ninguna lectura ni escritura de Firestore en el portal.
@@ -18,9 +18,12 @@
 // distancia, así que este archivo no inventa coordenadas ni ese endpoint.
 import {
   authFetch,
+  completeGoogleLogin,
   currentAccount,
   forgotPassword,
   getAccessToken,
+  googleAvailable,
+  googleStartUrl,
   login,
   logout,
   type AuthAccount,
@@ -134,6 +137,22 @@ async function initLogin(): Promise<void> {
   const form = document.querySelector<HTMLFormElement>("#worker-login-form");
   const status = document.querySelector<HTMLElement>("#login-status");
   const button = document.querySelector<HTMLButtonElement>("#worker-login-button");
+
+  // Regreso del flujo con Google: error traducido o sesión canjeada.
+  const googleReturn = await completeGoogleLogin();
+  if (googleReturn?.error) setStatus(status, googleReturn.error, "error");
+  if (googleReturn?.account?.role === "worker") {
+    window.location.replace("/portal/");
+    return;
+  }
+
+  // Botón de Google solo si el Worker tiene credenciales configuradas.
+  const googleBox = document.querySelector<HTMLElement>(".login-google");
+  const googleButton = document.querySelector<HTMLAnchorElement>("#worker-google-button");
+  if (googleBox && googleButton && (await googleAvailable())) {
+    googleButton.href = googleStartUrl("/portal/");
+    googleBox.hidden = false;
+  }
 
   // Si ya hay sesión propia de prestador, directo al portal.
   try {
@@ -928,10 +947,17 @@ async function initPortal(): Promise<void> {
   const loading = document.querySelector<HTMLElement>("#portal-loading");
   const app = document.querySelector<HTMLElement>("#portal-app");
 
-  // Guard con sesión propia (shinext-auth).
+  // Guard con sesión propia (shinext-auth). Si viene del flujo con
+  // Google (?google_code=), primero se canjea el código por la sesión.
+  const googleReturn = await completeGoogleLogin();
+  if (googleReturn?.error) {
+    sessionStorage.setItem("shinextPortalMessage", googleReturn.error);
+    window.location.replace("/portal/login.html");
+    return;
+  }
   let account: AuthAccount | null = null;
   try {
-    account = await currentAccount();
+    account = googleReturn?.account ?? (await currentAccount());
   } catch (error) {
     if (loading) loading.textContent = humanizeError(error);
     return;

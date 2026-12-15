@@ -1,7 +1,10 @@
 // Cliente de acceso propio de Shinext (migración fuera de Firebase,
 // fase 1, 2026-12-15). Habla con el Worker shinext-auth: login
 // correo/contraseña, JWT corto (30 min) + refresh rotativo revocable,
-// recuperación por correo. Google se suma después (decisión de Julio).
+// recuperación por correo. Acceso con Google (OAuth directo, sin
+// Firebase, 2026-12-15): el botón lleva al Worker, Google prueba la
+// identidad y el callback regresa con un código de un solo uso que
+// aquí se canjea por la sesión propia; la cuenta debe existir ya.
 //
 // Los tokens viven en localStorage: el Worker va por workers.dev (otro
 // sitio para el navegador), así que una cookie httpOnly sería de
@@ -119,6 +122,79 @@ export async function login(email: string, password: string): Promise<AuthAccoun
   });
   saveSession(session);
   return session.account;
+}
+
+/** ¿El Worker tiene credenciales de Google? Si no, el botón no se muestra. */
+export async function googleAvailable(): Promise<boolean> {
+  try {
+    const result = await authRequest<{ google: boolean }>("/auth/capabilities");
+    return result.google === true;
+  } catch {
+    return false;
+  }
+}
+
+/** URL de inicio del flujo con Google; returnPath es /portal/ o /crm/. */
+export function googleStartUrl(returnPath: string): string {
+  return `${AUTH_API}/auth/google/start?return=${encodeURIComponent(returnPath)}`;
+}
+
+const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
+  no_account:
+    "Ese correo aún no tiene cuenta en Shinext. Si quieres trabajar con nosotros, envía tu solicitud; el acceso se habilita cuando Reclutamiento aprueba tu expediente.",
+  inactive: "Tu cuenta está desactivada. Contacta a Shinext para revisarla.",
+  sub_conflict:
+    "Esa cuenta de Google ya está vinculada a otra cuenta de Shinext. Entra con tu correo y contraseña o contacta a Shinext.",
+  unverified_email:
+    "Tu correo de Google no está verificado. Verifícalo en Google o entra con tu contraseña.",
+  wrong_surface: "Esta cuenta no tiene acceso a esta sección. Revisa que entraste por el acceso correcto.",
+  cancelled: "Cancelaste el acceso con Google. Puedes intentarlo de nuevo o entrar con tu contraseña.",
+  not_configured: "El acceso con Google aún no está disponible. Entra con tu correo y contraseña.",
+  rate_limited: "Demasiados intentos. Espera unos minutos y vuelve a intentar.",
+  failed: "No pudimos completar el acceso con Google. Intenta de nuevo o entra con tu contraseña.",
+};
+
+export interface GoogleReturn {
+  account?: AuthAccount;
+  error?: string;
+  errorCode?: string;
+}
+
+/**
+ * Si la URL trae el regreso del flujo con Google (?google_code= o
+ * ?google_error=), lo procesa: canjea el código por la sesión o
+ * traduce el error. Limpia el parámetro de la URL. Devuelve null si
+ * la página no viene de Google.
+ */
+export async function completeGoogleLogin(): Promise<GoogleReturn | null> {
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get("google_code");
+  const errorCode = url.searchParams.get("google_error");
+  if (!code && !errorCode) return null;
+  url.searchParams.delete("google_code");
+  url.searchParams.delete("google_error");
+  window.history.replaceState(null, "", url.toString());
+  if (errorCode) {
+    return {
+      error: GOOGLE_ERROR_MESSAGES[errorCode] ?? GOOGLE_ERROR_MESSAGES.failed,
+      errorCode,
+    };
+  }
+  try {
+    const session = await authRequest<SessionResponse>("/auth/google/exchange", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    saveSession(session);
+    return { account: session.account };
+  } catch (error) {
+    return {
+      error:
+        error instanceof AuthError
+          ? error.message
+          : "No pudimos completar el acceso con Google. Intenta de nuevo.",
+    };
+  }
 }
 
 export async function logout(): Promise<void> {

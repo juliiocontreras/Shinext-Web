@@ -33,3 +33,13 @@
 .crm-application-review .crm-row-button{width:auto}
 @media(max-width:720px){.crm-application-review{grid-template-columns:1fr}.crm-application-review .crm-row-button{width:100%}}
 @media(max-width:520px){.crm-application-row{flex-wrap:nowrap}.crm-application-detail{flex-basis:auto}}
+
+/* Acceso con Google (OAuth directo, 2026-12-15): botón blanco centrado
+   con la G oficial; solo se muestra si el Worker tiene credenciales. */
+.login-google{margin-top:18px}
+.login-google[hidden]{display:none}
+.login-divider{display:flex;align-items:center;gap:12px;margin-bottom:16px;color:var(--muted);font-size:13px;font-weight:700}
+.login-divider::before,.login-divider::after{content:"";flex:1;height:1px;background:var(--line)}
+.google-button{display:flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:10px 16px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink,#071a3d);font-size:15px;font-weight:800;text-decoration:none}
+.google-button svg{width:20px;height:20px;flex:none}
+.google-button:hover{border-color:var(--blue)}

@@ -9,8 +9,11 @@
 // Todos los módulos leen del Worker shinext-admin con el token propio
 // (fase 4: ya ninguna lista del CRM sale de Firestore).
 import {
+  completeGoogleLogin,
   currentAccount,
   forgotPassword,
+  googleAvailable,
+  googleStartUrl,
   login,
   logout,
   type AuthAccount,
@@ -139,6 +142,22 @@ async function initLogin(): Promise<void> {
   const btn = document.querySelector<HTMLButtonElement>("#crm-login-button");
   if (!form) return;
 
+  // Regreso del flujo con Google: error traducido o sesión canjeada.
+  const googleReturn = await completeGoogleLogin();
+  if (googleReturn?.error) setStatus(msg, googleReturn.error, "error");
+  if (googleReturn?.account && isStaffAccount(googleReturn.account)) {
+    location.replace("/crm/");
+    return;
+  }
+
+  // Botón de Google solo si el Worker tiene credenciales configuradas.
+  const googleBox = document.querySelector<HTMLElement>(".login-google");
+  const googleButton = document.querySelector<HTMLAnchorElement>("#crm-google-button");
+  if (googleBox && googleButton && (await googleAvailable())) {
+    googleButton.href = googleStartUrl("/crm/");
+    googleBox.hidden = false;
+  }
+
   // Si ya hay sesión propia de personal, directo al CRM.
   try {
     const account = await currentAccount();
@@ -193,9 +212,19 @@ async function initApp(): Promise<void> {
   const loading = document.querySelector<HTMLElement>("#crm-loading");
   const app = document.querySelector<HTMLElement>("#crm-app");
 
+  // Si viene del flujo con Google (?google_code=), primero se canjea
+  // el código por la sesión; un error regresa al login con el mensaje.
+  const googleReturn = await completeGoogleLogin();
+  if (googleReturn?.error) {
+    location.replace(
+      `/crm/login.html?google_error=${encodeURIComponent(googleReturn.errorCode ?? "failed")}`,
+    );
+    return;
+  }
+
   let account: AuthAccount | null = null;
   try {
-    account = await currentAccount();
+    account = googleReturn?.account ?? (await currentAccount());
   } catch (error) {
     if (loading) {
       loading.textContent = `No se pudo cargar el CRM: ${errorMessage(error, "No pudimos conectar.")}`;
