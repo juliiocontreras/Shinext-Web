@@ -1,3 +1,53 @@
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 @media (min-width:768px){body{padding-bottom:0}.site-header{padding:10px max(24px,calc((100vw - 1180px)/2));min-height:76px}.brand{width:152px}.desktop-nav{display:flex;gap:26px;margin-left:auto}.desktop-nav a{font-size:.86rem;font-weight:800;color:#30425f}.header-contact{margin-left:8px}.hero{grid-template-columns:1.02fr .98fr;gap:26px;align-items:center;padding-top:48px}.hero-copy{padding:24px 0}.hero-actions{grid-template-columns:1fr;max-width:360px}.hero-alt{text-align:left;padding-left:4px}.quick-benefits{gap:10px 28px}.hero-visual{min-height:560px}.hero-shape-one{display:block;width:260px;height:260px;right:-70px;top:-40px}.worker-frame{left:28px;bottom:28px;width:260px}.worker-frame img{height:390px}.hero-chip{right:24px;top:24px}.service-grid{grid-template-columns:repeat(5,1fr)}.service-card:last-child{grid-column:auto}.steps{grid-template-columns:repeat(3,1fr);gap:14px}.steps article{padding:26px;border-radius:22px}.steps article>span{font-size:2.8rem}.steps h3{margin:16px 0 7px;font-size:1.06rem;line-height:1.3}.steps p{font-size:.92rem;line-height:1.55}.quote-band{grid-template-columns:1.4fr .6fr;align-items:center;padding:42px}.work-band{display:grid;grid-template-columns:1.15fr .85fr}.work-copy{padding:44px}.work-points{grid-template-columns:1fr 1fr}.trust-strip{grid-template-columns:repeat(3,1fr)}.install-grid{grid-template-columns:1fr 1fr}.footer-inner{grid-template-columns:1.5fr 1fr 1fr 1fr;gap:24px}.footer-brand{grid-column:auto}.footer-inner>div:last-child{grid-column:auto;grid-template-columns:1fr}.mobile-actions{display:none}.footer{padding-bottom:28px}}
 @media (min-width:1080px){.hero h1{font-size:4.9rem}.hero-visual{min-height:600px}.service-art{height:120px}.service-photo{height:120px}.work-band{grid-template-columns:1.15fr .85fr}}
+/* ===== Upgrade de diseño 2026-12-15 (escritorio) ===== */
+@media (min-width:768px){
+  .hero{grid-template-columns:1fr 1.02fr;gap:34px;padding-top:44px}
+  .hero-copy{padding:18px 0}
+  .hero-actions{grid-template-columns:1fr;max-width:360px;margin-top:28px}
+  .hero-actions .button{min-height:58px;font-size:.98rem}
+  .hero-alt{display:block;min-height:44px;padding:12px 4px;border:0;background:transparent;box-shadow:none;text-align:left}
+  .hero-alt:hover{transform:none;box-shadow:none;text-decoration:underline;text-underline-offset:4px}
+  .quick-benefits{display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:24px;padding:0;border:0;background:transparent;box-shadow:none}
+  .quick-benefits li{flex-direction:row;align-items:center;gap:7px}
+  .quick-benefits .icon{width:24px;height:24px}
+  .quick-benefits b{font-size:.82rem;white-space:nowrap}
+  .hero-shape-one{left:auto}
+  .hero-visual{min-height:580px}
+  .worker-frame{left:24px;bottom:26px;width:232px}
+  .worker-frame img{height:332px}
+  .hero-float{right:20px;width:176px;padding:13px 14px}
+  .hero-chip{top:22px}
+  .hero-float-tracking{top:178px}
+  .hero-float-local{bottom:26px}
+  .hero-float-icon{flex-basis:34px;width:34px;height:34px}
+  .hero-float-copy strong{font-size:.86rem}
+  .hero-float-copy span{font-size:.72rem}
+  .services{padding:96px 0 84px}
+  .how{padding:96px 0 8px}
+  .install{padding:96px 0 84px}
+  .service-card{padding:18px}
+  .steps{gap:16px}
+  .steps::before{top:54px}
+  .steps article{padding:26px;border-radius:24px}
+  .steps article>span{width:56px;height:56px;border-radius:18px;font-size:1.6rem}
+  .steps h3{margin-top:16px}
+  .footer-inner{grid-template-columns:1.5fr 1fr 1fr;gap:18px 28px}
+  .footer-inner>div.footer-links{grid-column:1/-1;grid-template-columns:1fr 1.2fr;gap:2px 36px}
+  .footer{padding-bottom:24px}
+}
+@media (min-width:1080px){
+  .hero{gap:44px;padding-top:52px}
+  .hero-visual{min-height:620px}
+  .worker-frame{left:36px;bottom:36px;width:300px;padding:9px}
+  .worker-frame img{height:436px}
+  .hero-float{right:28px;width:222px;padding:15px 16px}
+  .hero-chip{top:30px}
+  .hero-float-tracking{top:238px}
+  .hero-float-local{bottom:36px}
+  .hero-float-icon{flex-basis:38px;width:38px;height:38px;border-radius:12px}
+  .hero-float-copy strong{font-size:.92rem}
+  .hero-float-copy span{font-size:.76rem}
+  .service-photo{height:128px}
+}

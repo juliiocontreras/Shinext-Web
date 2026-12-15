@@ -17,3 +17,25 @@
 
 .provider-decision-card{display:grid;gap:14px;margin-top:20px;padding:16px;border:1px solid #c9d8ea;border-radius:16px;background:#fff}.provider-decision-card small,.provider-decision-card span{display:block;color:var(--muted)}.provider-decision-card strong{display:block;margin:3px 0;font-size:18px}.provider-decision-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}.provider-decision-actions button{min-height:48px;border:0;border-radius:12px;background:var(--navy);color:#fff;font-weight:900}.provider-decision-actions .secondary{background:#fff;color:var(--navy);border:1px solid #b9cbe4}@media(max-width:480px){.provider-decision-actions{grid-template-columns:1fr}}
 h1,h2{font-family:"Archivo",Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-weight:800;letter-spacing:-.02em}.tracking-shell{padding:40px 0}.tracking-intro h1{font-size:clamp(2rem,8vw,2.9rem);line-height:1.02}
+
+/* ===== Upgrade de diseño 2026-12-15 ===== */
+*{scrollbar-width:none;-ms-overflow-style:none}
+*::-webkit-scrollbar{display:none}
+body{background:linear-gradient(180deg,#eef6ff 0,#f4f8fc 420px)}
+button,.btn,.tab,.chip{-webkit-appearance:none;appearance:none}
+.tracking-header{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.9);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 10px 28px rgba(4,37,89,.08)}
+.tracking-intro h1{color:#071a3d;letter-spacing:-.03em}
+.tracking-card{border-color:#d7e5f4;border-radius:26px;box-shadow:0 24px 54px rgba(6,45,112,.12)}
+.tracking-progress span{border-radius:11px}
+.tracking-progress span.current{background:linear-gradient(140deg,var(--navy),var(--blue));box-shadow:0 10px 22px rgba(6,45,112,.26)}
+.tracking-provider,.next-service-card{border-color:#c9def6;border-radius:18px;background:linear-gradient(135deg,#eef7ff,#fff)}
+.provider-decision-card,.service-confirmation-card,.recurrence-controls,.repeat-service-form{border-color:#d7e5f4;border-radius:18px;box-shadow:0 14px 34px rgba(6,45,112,.08)}
+.rating-form textarea,.repeat-grid input,.repeat-grid select{border-color:#c3d4ea;color:#071a3d;transition:border-color .2s ease,box-shadow .2s ease}
+.rating-form textarea:focus,.repeat-grid input:focus,.repeat-grid select:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 4px rgba(8,117,209,.16)}
+.rating-form button,.recurrence-controls button,.repeat-service-form button,.next-service-actions button,.confirmation-actions button,.provider-decision-actions button{color:#fff;background:linear-gradient(135deg,var(--navy),var(--blue));transition:transform .2s ease,box-shadow .2s ease}
+.rating-form button:hover,.recurrence-controls button:hover,.repeat-service-form button:hover,.next-service-actions button:hover,.confirmation-actions button:hover,.provider-decision-actions button:hover{transform:translateY(-2px);box-shadow:0 14px 30px rgba(6,45,112,.26)}
+.next-service-actions .secondary,.confirmation-actions .secondary,.provider-decision-actions .secondary{background:#fff;color:var(--navy)}
+.rating-stars span{transition:border-color .2s ease,background .2s ease}
+.rating-stars span:hover{border-color:#b9d2f2;background:#f4f9ff}
+:focus-visible{outline:3px solid rgba(8,117,209,.55);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){.rating-form button,.recurrence-controls button,.repeat-service-form button,.next-service-actions button,.confirmation-actions button,.provider-decision-actions button,.rating-stars span{transition:none}.rating-form button:hover,.recurrence-controls button:hover,.repeat-service-form button:hover,.next-service-actions button:hover,.confirmation-actions button:hover,.provider-decision-actions button:hover{transform:none}}

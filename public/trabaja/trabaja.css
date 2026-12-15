@@ -187,3 +187,26 @@
 .provider-mode-fieldset{border:0;padding:0;margin:4px 0;display:grid;gap:10px}.provider-mode-fieldset legend{font-weight:900;margin-bottom:8px}.provider-mode-card{display:flex!important;align-items:flex-start;gap:12px;padding:14px;border:1px solid #dbe6f3;border-radius:16px;background:#fff}.provider-mode-card input{margin-top:4px;flex:0 0 auto;width:20px;min-height:20px}.provider-mode-card>span{flex:1 1 0;min-width:0}.provider-mode-card span,.provider-mode-card strong,.provider-mode-card small{display:block}.provider-mode-card strong{color:#062d70}.provider-mode-card small{margin-top:5px;color:#60708e;line-height:1.4;font-weight:600}@media(max-width:520px){.provider-mode-card{padding:16px 14px;min-height:76px}}
 
 .apply-location{display:grid;gap:7px}.apply-location button{min-height:48px;background:#fff;color:#062d70;border:1px solid #b9cbe4;border-radius:13px;font-weight:900;font-size:16px}.apply-location span{color:#60708e;font-size:13px;line-height:1.45}
+
+/* ===== Upgrade de diseño 2026-12-15 ===== */
+*{scrollbar-width:none;-ms-overflow-style:none}
+*::-webkit-scrollbar{display:none}
+:root{--apply-navy:#062d70;--apply-blue:#0d5fd6;--apply-bg:#f4f8fc;--apply-border:#d7e5f4;--apply-text:#071a3d}
+.apply-page{background:linear-gradient(180deg,#eef6ff 0,#f4f8fc 460px)}
+button,.btn,.tab,.chip{color:#071a3d;-webkit-appearance:none;appearance:none}
+.apply-header{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.9);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 10px 28px rgba(4,37,89,.08)}
+.apply-intro h1{color:#071a3d;letter-spacing:-.03em}
+.privacy-note{border:1px solid #c9def6;border-left:4px solid #0d5fd6;background:linear-gradient(135deg,#eef7ff,#fff)}
+.apply-card{border-color:#d7e5f4;border-radius:28px;box-shadow:0 24px 56px rgba(6,45,112,.12)}
+.apply-card input,.apply-card select{border-color:#c3d4ea;border-radius:14px;color:#071a3d;font-size:16px;transition:border-color .2s ease,box-shadow .2s ease}
+.apply-card input:focus,.apply-card select:focus{outline:none;border-color:#0d5fd6;box-shadow:0 0 0 4px rgba(8,117,209,.16)}
+.provider-mode-card{border-color:#d7e5f4;border-radius:18px;transition:border-color .2s ease,background .2s ease,box-shadow .2s ease}
+.provider-mode-card:hover{border-color:#b9d2f2;box-shadow:0 14px 32px rgba(6,45,112,.1)}
+.provider-mode-card:has(input:checked){border-color:#0d5fd6;background:#eef7ff;box-shadow:0 14px 32px rgba(6,45,112,.12)}
+.apply-submit{min-height:56px;border-radius:16px;background:linear-gradient(135deg,#062d70,#0d5fd6);color:#fff;font-size:1rem;box-shadow:0 14px 32px rgba(6,45,112,.28);transition:transform .2s ease,box-shadow .2s ease}
+.apply-submit:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 20px 40px rgba(6,45,112,.34)}
+.apply-location button{color:#062d70;transition:transform .2s ease,box-shadow .2s ease}
+.apply-location button:hover{transform:translateY(-2px);box-shadow:0 12px 26px rgba(6,45,112,.14)}
+:focus-visible{outline:3px solid rgba(8,117,209,.55);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){.apply-submit,.apply-location button,.provider-mode-card,.apply-card input,.apply-card select{transition:none}.apply-submit:hover:not(:disabled),.apply-location button:hover{transform:none}}
+.form-section h2{color:#071a3d}

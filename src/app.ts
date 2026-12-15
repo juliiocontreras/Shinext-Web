@@ -177,6 +177,45 @@ function renderBanners(): void {
 
 renderBanners();
 
+// Micro-movimiento de presentación (sin lógica de negocio): sombra del
+// header al hacer scroll y reveal sobrio de secciones/tarjetas. Con
+// prefers-reduced-motion o sin IntersectionObserver todo queda visible.
+const siteHeader = document.querySelector<HTMLElement>(".site-header");
+if (siteHeader) {
+  const updateHeader = (): void => {
+    siteHeader.classList.toggle("is-scrolled", window.scrollY > 8);
+  };
+  updateHeader();
+  window.addEventListener("scroll", updateHeader, { passive: true });
+}
+
+const revealTargets = document.querySelectorAll<HTMLElement>(
+  ".section-heading,.service-card,.steps article,.quote-band,.work-band," +
+    ".trust-strip article,.install-card,.blog-teaser article," +
+    ".blog-list article,.campaign-banner",
+);
+const prefersReducedMotion = window.matchMedia(
+  "(prefers-reduced-motion: reduce)",
+).matches;
+if (!prefersReducedMotion && "IntersectionObserver" in window) {
+  const revealObserver = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("is-visible");
+          revealObserver.unobserve(entry.target);
+        }
+      });
+    },
+    { threshold: 0.12, rootMargin: "0px 0px -40px 0px" },
+  );
+  revealTargets.forEach((element, index) => {
+    element.classList.add("reveal");
+    element.style.setProperty("--reveal-delay", `${(index % 3) * 70}ms`);
+    revealObserver.observe(element);
+  });
+}
+
 async function loadManagedBanners(): Promise<void> {
   try {
     // En Cloudflare Pages /__/firebase/init.json no existe y getFirebase()

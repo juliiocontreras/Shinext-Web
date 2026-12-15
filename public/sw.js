@@ -1,4 +1,6 @@
-const CACHE = 'shinext-shell-v12';
+const CACHE = 'shinext-shell-v13';
+// v13: upgrade de diseño 2026-12-15 (hero con tarjetas flotantes, ritmo de
+// secciones, banner distintivo, reveal) — los teléfonos descartan la shell v12.
 // v12: rediseño (Archivo, sin amarillo, fotos en servicios y blog) — obliga a
 // descartar la shell vieja que los teléfonos ya tenían guardada.
 // v10: los bundles JS los genera Vite con hash y no van en la SHELL; se sirven por red.
