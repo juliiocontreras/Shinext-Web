@@ -22,8 +22,8 @@ import {
   currentAccount,
   forgotPassword,
   getAccessToken,
-  googleAvailable,
-  googleStartUrl,
+  googleConfig,
+  mountGoogleSignIn,
   login,
   logout,
   type AuthAccount,
@@ -146,12 +146,28 @@ async function initLogin(): Promise<void> {
     return;
   }
 
-  // Botón de Google solo si el Worker tiene credenciales configuradas.
+  // Botón oficial de Google (GIS, sin secreto) solo si el Worker
+  // reporta client ID; si GIS no carga, la caja se oculta y queda el
+  // aviso honesto en el status, nunca un botón muerto.
   const googleBox = document.querySelector<HTMLElement>(".login-google");
-  const googleButton = document.querySelector<HTMLAnchorElement>("#worker-google-button");
-  if (googleBox && googleButton && (await googleAvailable())) {
-    googleButton.href = googleStartUrl("/portal/");
+  const googleButton = document.querySelector<HTMLElement>("#worker-google-button");
+  const google = await googleConfig();
+  if (googleBox && googleButton && google.google && google.clientId) {
     googleBox.hidden = false;
+    const mounted = await mountGoogleSignIn(googleButton, "/portal/", google.clientId, {
+      onStart: () => setStatus(status, "Verificando tu cuenta de Google…"),
+      onError: (message) => setStatus(status, message, "error"),
+      onAccount: async (account) => {
+        if (account.role !== "worker") {
+          await logout();
+          setStatus(status, "Esta cuenta no pertenece al Portal del Trabajador.", "error");
+          return false;
+        }
+        setStatus(status, "Acceso correcto. Abriendo tu portal…", "success");
+        window.location.replace("/portal/");
+      },
+    });
+    if (!mounted) googleBox.hidden = true;
   }
 
   // Si ya hay sesión propia de prestador, directo al portal.

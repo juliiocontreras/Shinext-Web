@@ -1,4 +1,6 @@
-const CACHE = 'shinext-shell-v26';
+const CACHE = 'shinext-shell-v27';
+// v27: acceso con Google por GIS (botón oficial + ID token directo al
+// Worker con nonce de un solo uso, sin secreto); logins nuevos.
 // v24: limpieza final de la migración (fase 6): sin SDK ni restos de
 // Firebase en el bundle; el backend completo vive en Cloudflare.
 // v21: contenido gestionado en Cloudflare (migración fase 2): banners y

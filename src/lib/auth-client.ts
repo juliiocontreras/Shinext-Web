@@ -1,10 +1,12 @@
 // Cliente de acceso propio de Shinext (migración fuera de Firebase,
 // fase 1, 2026-12-15). Habla con el Worker shinext-auth: login
 // correo/contraseña, JWT corto (30 min) + refresh rotativo revocable,
-// recuperación por correo. Acceso con Google (OAuth directo, sin
-// Firebase, 2026-12-15): el botón lleva al Worker, Google prueba la
-// identidad y el callback regresa con un código de un solo uso que
-// aquí se canjea por la sesión propia; la cuenta debe existir ya.
+// recuperación por correo. Acceso con Google (sin Firebase,
+// 2026-12-15): ruta principal Google Identity Services — el botón
+// oficial entrega el ID token directo y aquí se manda al Worker con un
+// nonce de un solo uso (sin secreto en el servidor); el flujo OAuth
+// code+PKCE (?google_code=) queda como respaldo. La cuenta debe
+// existir ya: Google solo prueba identidad.
 //
 // Los tokens viven en localStorage: el Worker va por workers.dev (otro
 // sitio para el navegador), así que una cookie httpOnly sería de
@@ -124,17 +126,35 @@ export async function login(email: string, password: string): Promise<AuthAccoun
   return session.account;
 }
 
-/** ¿El Worker tiene credenciales de Google? Si no, el botón no se muestra. */
-export async function googleAvailable(): Promise<boolean> {
+export interface GoogleConfig {
+  google: boolean;
+  clientId: string | null;
+}
+
+/**
+ * ¿El Worker puede ofrecer Google? GIS solo necesita el client ID
+ * público (sin secreto). Si no hay, el botón no se muestra.
+ */
+export async function googleConfig(): Promise<GoogleConfig> {
   try {
-    const result = await authRequest<{ google: boolean }>("/auth/capabilities");
-    return result.google === true;
+    const result = await authRequest<{ google: boolean; clientId?: string | null }>(
+      "/auth/capabilities",
+    );
+    return {
+      google: result.google === true && Boolean(result.clientId),
+      clientId: result.clientId ?? null,
+    };
   } catch {
-    return false;
+    return { google: false, clientId: null };
   }
 }
 
-/** URL de inicio del flujo con Google; returnPath es /portal/ o /crm/. */
+/** Compatibilidad: ¿hay acceso con Google disponible? */
+export async function googleAvailable(): Promise<boolean> {
+  return (await googleConfig()).google;
+}
+
+/** URL de inicio del flujo OAuth de respaldo; returnPath es /portal/ o /crm/. */
 export function googleStartUrl(returnPath: string): string {
   return `${AUTH_API}/auth/google/start?return=${encodeURIComponent(returnPath)}`;
 }
@@ -160,8 +180,174 @@ export interface GoogleReturn {
   errorCode?: string;
 }
 
+/** Texto en español para un código de error de Google. */
+export function googleErrorMessage(code: string | undefined, fallback?: string): string {
+  if (code && GOOGLE_ERROR_MESSAGES[code]) return GOOGLE_ERROR_MESSAGES[code];
+  return fallback ?? GOOGLE_ERROR_MESSAGES.failed;
+}
+
 /**
- * Si la URL trae el regreso del flujo con Google (?google_code= o
+ * Manda el ID token de GIS al Worker con su nonce de un solo uso y
+ * guarda la sesión propia igual que el login con contraseña.
+ */
+export async function loginWithGoogleIdToken(
+  credential: string,
+  nonce: string,
+  returnPath: string,
+): Promise<AuthAccount> {
+  const session = await authRequest<SessionResponse>("/auth/google/idtoken", {
+    method: "POST",
+    body: JSON.stringify({ credential, nonce, return: returnPath }),
+  });
+  saveSession(session);
+  return session.account;
+}
+
+interface GoogleCredentialResponse {
+  credential?: string;
+}
+
+interface GoogleIdentityServices {
+  accounts: {
+    id: {
+      initialize: (config: Record<string, unknown>) => void;
+      renderButton: (parent: HTMLElement, options: Record<string, unknown>) => void;
+    };
+  };
+}
+
+declare global {
+  interface Window {
+    google?: GoogleIdentityServices;
+  }
+}
+
+let gisScriptPromise: Promise<GoogleIdentityServices> | null = null;
+
+/** Carga https://accounts.google.com/gsi/client una sola vez. */
+function loadGoogleIdentityServices(): Promise<GoogleIdentityServices> {
+  if (window.google?.accounts?.id) return Promise.resolve(window.google);
+  if (!gisScriptPromise) {
+    gisScriptPromise = new Promise<GoogleIdentityServices>((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      const timer = window.setTimeout(() => reject(new Error("gis_timeout")), 10000);
+      script.onload = () => {
+        window.clearTimeout(timer);
+        if (window.google?.accounts?.id) resolve(window.google);
+        else reject(new Error("gis_missing"));
+      };
+      script.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error("gis_load"));
+      };
+      document.head.appendChild(script);
+    });
+    // Si la carga falla, un reintento posterior puede volver a pedirla.
+    gisScriptPromise.catch(() => {
+      gisScriptPromise = null;
+    });
+  }
+  return gisScriptPromise;
+}
+
+export interface GoogleSignInHandlers {
+  // Devuelve false si la cuenta no entró (p. ej. otra superficie):
+  // el botón se re-renderiza con nonce fresco para poder reintentar.
+  onAccount: (account: AuthAccount) => boolean | void | Promise<boolean | void>;
+  onError: (message: string) => void;
+  onStart?: () => void;
+}
+
+/**
+ * Monta el botón oficial de Google (GIS) en el contenedor. Pide un
+ * nonce fresco al Worker en cada render: el nonce es de un solo uso,
+ * así que tras un intento fallido se vuelve a renderizar con nonce
+ * nuevo para que el botón nunca quede muerto. Devuelve false si GIS
+ * no cargó o el Worker no dio nonce (ya avisó por onError); el login
+ * con correo y contraseña sigue funcionando igual.
+ */
+export async function mountGoogleSignIn(
+  container: HTMLElement,
+  returnPath: string,
+  clientId: string,
+  handlers: GoogleSignInHandlers,
+): Promise<boolean> {
+  let gis: GoogleIdentityServices;
+  try {
+    gis = await loadGoogleIdentityServices();
+  } catch {
+    handlers.onError(
+      "No pudimos cargar el acceso con Google. Revisa tu internet o entra con tu correo y contraseña.",
+    );
+    return false;
+  }
+
+  const render = async (): Promise<boolean> => {
+    let nonce: string;
+    try {
+      const result = await authRequest<{ nonce: string; clientId: string }>(
+        `/auth/google/nonce?return=${encodeURIComponent(returnPath)}`,
+      );
+      nonce = result.nonce;
+    } catch (error) {
+      handlers.onError(
+        error instanceof AuthError
+          ? googleErrorMessage(error.code, error.message)
+          : GOOGLE_ERROR_MESSAGES.failed,
+      );
+      return false;
+    }
+    gis.accounts.id.initialize({
+      client_id: clientId,
+      nonce,
+      ux_mode: "popup",
+      auto_select: false,
+      cancel_on_tap_outside: true,
+      callback: async (response: GoogleCredentialResponse) => {
+        if (!response.credential) {
+          handlers.onError(GOOGLE_ERROR_MESSAGES.failed);
+          await render();
+          return;
+        }
+        handlers.onStart?.();
+        try {
+          const account = await loginWithGoogleIdToken(response.credential, nonce, returnPath);
+          const handled = await handlers.onAccount(account);
+          if (handled === false) await render();
+        } catch (error) {
+          handlers.onError(
+            error instanceof AuthError
+              ? googleErrorMessage(error.code, error.message)
+              : GOOGLE_ERROR_MESSAGES.failed,
+          );
+          // Nonce gastado: botón fresco para reintentar.
+          await render();
+        }
+      },
+    });
+    container.replaceChildren();
+    const width = Math.max(240, Math.min(320, container.clientWidth || 320));
+    gis.accounts.id.renderButton(container, {
+      type: "standard",
+      theme: "outline",
+      size: "large",
+      text: "continue_with",
+      shape: "rectangular",
+      logo_alignment: "left",
+      locale: "es",
+      width,
+    });
+    return true;
+  };
+
+  return render();
+}
+
+/**
+ * Si la URL trae el regreso del flujo OAuth de respaldo (?google_code= o
  * ?google_error=), lo procesa: canjea el código por la sesión o
  * traduce el error. Limpia el parámetro de la URL. Devuelve null si
  * la página no viene de Google.

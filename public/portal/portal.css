@@ -510,12 +510,12 @@ button { cursor: pointer; }
 .availability-slot input:checked+span{background:var(--navy);color:#fff;border-color:var(--navy)}
 @media(max-width:520px){.availability-day{grid-template-columns:64px repeat(3,1fr);gap:5px}.availability-slot span{min-height:48px;padding:6px 3px;font-size:10px}}
 
-/* Acceso con Google (OAuth directo, 2026-12-15): botón blanco centrado
-   con la G oficial; solo se muestra si el Worker tiene credenciales. */
+/* Acceso con Google (GIS, 2026-12-15): contenedor centrado para el
+   botón oficial que renderiza Google; solo se muestra si el Worker
+   reporta client ID en /auth/capabilities. */
 .login-google { margin-top: 18px; }
 .login-google[hidden] { display: none; }
 .login-divider { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; color: var(--muted); font-size: 13px; font-weight: 700; }
 .login-divider::before, .login-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.google-button { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink, #071a3d); font-size: 15px; font-weight: 800; text-decoration: none; }
-.google-button svg { width: 20px; height: 20px; flex: none; }
-.google-button:hover { border-color: var(--blue); }
+.google-signin { display: flex; justify-content: center; min-height: 44px; max-width: 100%; color: var(--ink, #071a3d); }
+.google-signin > div { max-width: 100%; }

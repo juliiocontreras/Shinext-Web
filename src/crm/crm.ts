@@ -12,8 +12,8 @@ import {
   completeGoogleLogin,
   currentAccount,
   forgotPassword,
-  googleAvailable,
-  googleStartUrl,
+  googleConfig,
+  mountGoogleSignIn,
   login,
   logout,
   type AuthAccount,
@@ -150,12 +150,27 @@ async function initLogin(): Promise<void> {
     return;
   }
 
-  // Botón de Google solo si el Worker tiene credenciales configuradas.
+  // Botón oficial de Google (GIS, sin secreto) solo si el Worker
+  // reporta client ID; si GIS no carga, la caja se oculta y queda el
+  // aviso honesto en el status, nunca un botón muerto.
   const googleBox = document.querySelector<HTMLElement>(".login-google");
-  const googleButton = document.querySelector<HTMLAnchorElement>("#crm-google-button");
-  if (googleBox && googleButton && (await googleAvailable())) {
-    googleButton.href = googleStartUrl("/crm/");
+  const googleButton = document.querySelector<HTMLElement>("#crm-google-button");
+  const google = await googleConfig();
+  if (googleBox && googleButton && google.google && google.clientId) {
     googleBox.hidden = false;
+    const mounted = await mountGoogleSignIn(googleButton, "/crm/", google.clientId, {
+      onStart: () => setStatus(msg, "Verificando tu cuenta de Google…"),
+      onError: (message) => setStatus(msg, message, "error"),
+      onAccount: async (account) => {
+        if (!isStaffAccount(account)) {
+          await logout();
+          setStatus(msg, "Esta cuenta no tiene acceso al Shinext CRM.", "error");
+          return false;
+        }
+        location.replace("/crm/");
+      },
+    });
+    if (!mounted) googleBox.hidden = true;
   }
 
   // Si ya hay sesión propia de personal, directo al CRM.
