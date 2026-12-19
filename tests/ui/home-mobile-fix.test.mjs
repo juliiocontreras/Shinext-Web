@@ -32,22 +32,15 @@ test("el CSS de escritorio va como link después de styles.css, sin @import", as
   }
 });
 
-// Hero móvil (captura de Julio 2026-11-30): el círculo azul tapaba media
-// cara y el rectángulo .uniform-cover flotaba sobre el pecho.
-test("en móvil el círculo azul no tapa la foto y no hay rectángulo sobre el uniforme", () => {
-  assert.match(styles, /\.hero-shape-one\{display:none\}/);
-  assert.match(styles, /\.uniform-cover,\.work-uniform-cover\{display:none!important\}/);
-  assert.match(overrides, /\.work-uniform-cover\{display:none;/);
-  // La foto ya no se mezcla con el fondo: se ve completa, sin tinte azul.
-  assert.match(styles, /\.worker-frame img\{[^}]*object-position:center 22%\}/);
+// Hero actual: arco con foto recreada. Las clases del hero anterior
+// (círculo .hero-shape-one, marco .worker-frame, rectángulo .uniform-cover
+// sobre el pecho, captura de Julio 2026-11-30) ya no existen ni en el
+// markup ni en el CSS: depuración de código muerto 2026-12-19.
+test("el hero no trae clases del diseño anterior ni tinte sobre la foto", () => {
+  for (const css of [styles, desktop, overrides]) {
+    assert.doesNotMatch(css, /\.hero-shape|\.worker-frame|\.uniform-cover|\.work-uniform-cover|\.hero-blob|\.worker-cutout/);
+  }
   assert.doesNotMatch(styles, /mix-blend-mode:multiply/);
-});
-
-// En escritorio el círculo de la esquina no toca la cara (verificado en
-// captura 1440) y se conserva; el rectángulo sigue eliminado.
-test("en escritorio el círculo de esquina se conserva y el rectángulo no", () => {
-  assert.match(desktop, /\.hero-shape-one\{display:block/);
-  assert.doesNotMatch(desktop, /\.uniform-cover\{left:53%/);
 });
 
 // Header sticky opaco: con el fondo translúcido las pills se transparentaban

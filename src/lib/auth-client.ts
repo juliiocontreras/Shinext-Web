@@ -85,17 +85,6 @@ export function clearSession(): void {
   storageRemove(ACCOUNT_KEY);
 }
 
-/** Cuenta guardada de la última sesión (para pintar sin esperar red). */
-export function cachedAccount(): AuthAccount | null {
-  const raw = storageGet(ACCOUNT_KEY);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as AuthAccount;
-  } catch {
-    return null;
-  }
-}
-
 async function authRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {

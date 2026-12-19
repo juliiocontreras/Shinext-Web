@@ -5,7 +5,7 @@
   --navy: #062d70;
   --blue: #0b67d1;
   --blue-soft: #edf5ff;
-  --yellow: #ffd33d;
+  
   --ink: #122033;
   --muted: #667386;
   --line: #e3e9f1;
@@ -343,7 +343,6 @@ button { cursor: pointer; }
   .service-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-
 .service-subsection { margin-top: 28px; }
 .status-incident { background: #fff0ef; color: var(--danger); }
 .service-instructions {
@@ -363,7 +362,6 @@ button { cursor: pointer; }
 }
 .offer-button.note { background: white; color: var(--navy); border-color: #b9d6ff; }
 .offer-button.incident { background: #fff7f6; color: var(--danger); border-color: #f1c4c0; }
-
 
 .earning-row {
   display: grid;
@@ -405,7 +403,6 @@ button { cursor: pointer; }
     grid-row: 1 / span 2;
   }
 }
-
 
 .supply-form {
   margin-top: 16px;
@@ -480,7 +477,6 @@ button { cursor: pointer; }
 }
 .supply-history-status.status-delivered { background: #e8f7ee; color: var(--success) !important; }
 
-
 .service-progress-button{
   width:100%;
   min-height:50px;
@@ -493,12 +489,9 @@ button { cursor: pointer; }
 }
 .service-progress-button:disabled{opacity:.55;cursor:wait}
 
-
 .calendar-list{display:grid;gap:12px}.calendar-service{display:grid;grid-template-columns:62px 1fr;gap:14px;align-items:center;padding:14px 16px;border:1px solid var(--line);border-radius:17px;background:white}.calendar-date{display:grid;place-items:center;align-content:center;min-height:62px;border-radius:14px;background:var(--blue-soft);color:var(--navy)}.calendar-date strong{font-size:24px;line-height:1}.calendar-date span{text-transform:uppercase;font-size:10px;font-weight:900;margin-top:4px}.calendar-service>div:last-child{display:grid;gap:3px}.calendar-service small,.calendar-service span{color:var(--muted);font-size:12px}.calendar-service strong{font-size:16px}.completed-card{opacity:.96}
 
-
 .worker-badges{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}.mode-badge{display:inline-flex;align-items:center;min-height:32px;padding:6px 10px;border-radius:999px;background:#eaf5ff;color:#062d70;font-size:12px;font-weight:900}.supply-checklist-card{margin:14px 0 18px;padding:16px;border:1px solid var(--line);border-radius:18px;background:#fff}.checklist-list{display:grid;gap:10px}.checklist-entry{padding:14px;border-radius:14px;background:#f7faff;border:1px solid var(--line)}.checklist-entry strong,.checklist-entry small{display:block}.checklist-entry small{margin-top:3px;color:var(--muted)}.checklist-entry ul{margin:10px 0 0;padding-left:20px;display:grid;gap:6px}.supply-card:disabled{opacity:.45;cursor:not-allowed}@media(max-width:520px){.worker-badges{justify-content:flex-start}.mode-badge{width:100%;justify-content:center}.supply-checklist-card{padding:14px}}
-
 
 .availability-card{display:grid;gap:14px;padding:16px;border:1px solid var(--line);border-radius:18px;background:#fff;margin-bottom:20px}
 .availability-grid{display:grid;gap:10px}

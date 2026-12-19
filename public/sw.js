@@ -1,4 +1,4 @@
-const CACHE = 'shinext-shell-v27';
+const CACHE = 'shinext-shell-v28';
 // v27: acceso con Google por GIS (botón oficial + ID token directo al
 // Worker con nonce de un solo uso, sin secreto); logins nuevos.
 // v24: limpieza final de la migración (fase 6): sin SDK ni restos de
