@@ -454,14 +454,21 @@ async function approveApplication(request,env,account,id){
     return json(request,{error:"La solicitud no tiene nombre o correo válidos."},400);
   }
 
+  // Worker a Worker de la misma cuenta por workers.dev NO llega al otro
+  // Worker (Cloudflare lo corta, error 1042): verificado en producción
+  // 2026-12-19, Aprobar devolvía 502 sin crear la cuenta. La llamada va
+  // por service binding AUTH -> shinext-auth (declararlo al desplegar:
+  // [[services]] binding="AUTH" service="shinext-auth"); el fetch por
+  // URL queda solo como respaldo para pruebas locales.
   const authBase=String(env.AUTH_API_URL||"https://shinext-auth.juliiocontreras.workers.dev").replace(/\/$/,"");
   let authResult;
   try{
-    const response=await fetch(`${authBase}/auth/internal/worker-account`,{
+    const authRequest=new Request(`${authBase}/auth/internal/worker-account`,{
       method:"POST",
       headers:{"Content-Type":"application/json","X-Internal-Secret":env.AUTH_JWT_SECRET||""},
       body:JSON.stringify({email:app.email,displayName:app.full_name}),
     });
+    const response=env.AUTH?await env.AUTH.fetch(authRequest):await fetch(authRequest);
     authResult=await response.json().catch(()=>null);
     if(!response.ok||!authResult?.accountId){
       return json(request,{error:authResult?.error||"No se pudo crear la cuenta del prestador."},
