@@ -64,3 +64,6 @@ body{font-size:16px;line-height:1.6}
 .provider-actions a{min-height:48px;border-radius:12px}
 .provider-actions a:last-child{border:1.5px solid #b9cbe4}
 .h1-accent{color:var(--blue)}
+
+/* Titulares con renglones parejos (Julio 2026-12-20): que ninguna palabra corta quede huérfana. */
+h1,h2,h3{text-wrap:balance}

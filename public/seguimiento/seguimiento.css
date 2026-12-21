@@ -61,3 +61,6 @@ button,.btn,.tab,.chip{-webkit-appearance:none;appearance:none}
 .tracking-provider,.next-service-card,.provider-decision-card,.service-confirmation-card,.recurrence-controls,.repeat-service-form{border-radius:22px}
 .rating-stars span{border-radius:14px}
 @media (prefers-reduced-motion:reduce){.status-head>span{animation:none}}
+
+/* Titulares con renglones parejos (Julio 2026-12-20): que ninguna palabra corta quede huérfana. */
+h1,h2,h3{text-wrap:balance}

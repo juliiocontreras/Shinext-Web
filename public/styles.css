@@ -457,3 +457,6 @@ h1,h2,h3{color:var(--ink);letter-spacing:-.03em}
 .section-heading-row{flex-wrap:nowrap}
 .heading-action{flex:none;font-size:.875rem}
 .footer-col{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px}
+
+/* Titulares con renglones parejos (Julio 2026-12-20): que ninguna palabra corta quede huérfana. */
+h1,h2,h3{text-wrap:balance}

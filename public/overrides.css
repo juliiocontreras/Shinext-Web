@@ -146,3 +146,6 @@
 
 /* Ajuste tras render 2026-12-20: texto de tarjeta en la línea del encabezado. */
 @media(min-width:768px){.blog-list h2,.blog-teaser h3,.blog-list h2+p{padding-inline:11px}.blog-list article>a,.blog-teaser article>a{margin-inline:11px}}
+
+/* Titulares con renglones parejos (Julio 2026-12-20): que ninguna palabra corta quede huérfana. */
+h1,h2,h3{text-wrap:balance}

@@ -85,3 +85,6 @@ button{min-height:48px;border-radius:12px;color:#fff}
 
 input:not([type=checkbox]):not([type=radio]),select{height:48px}
 .request-location button,.quote-button{border-radius:12px}
+
+/* Titulares con renglones parejos (Julio 2026-12-20): que ninguna palabra corta quede huérfana. */
+h1,h2,h3{text-wrap:balance}

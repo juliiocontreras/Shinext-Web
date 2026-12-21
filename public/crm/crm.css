@@ -59,3 +59,6 @@ button{color:var(--ink);-webkit-appearance:none;appearance:none}
 .crm-row-button{min-height:44px;border-radius:12px;color:#fff}
 .crm-row-button-secondary{color:var(--navy);border:1.5px solid #b9cbe4}
 .crm-danger-button,.crm-inline-action{min-height:44px;border-radius:12px}
+
+/* Titulares con renglones parejos (Julio 2026-12-20): que ninguna palabra corta quede huérfana. */
+h1,h2,h3{text-wrap:balance}

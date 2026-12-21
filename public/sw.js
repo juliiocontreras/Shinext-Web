@@ -1,4 +1,5 @@
-const CACHE = 'shinext-shell-v30';
+const CACHE = 'shinext-shell-v31';
+// v31: titulares con text-wrap balance (ninguna palabra corta huérfana).
 // v29: upgrade de diseño general (escala, inset, navegación sin duplicados).
 // v27: acceso con Google por GIS (botón oficial + ID token directo al
 // Worker con nonce de un solo uso, sin secreto); logins nuevos.

@@ -15,6 +15,19 @@ test('los textos largos NO van justificados y las palabras clave en azul y bold'
   // Palabra clave: azul de marca + bold.
   assert.match(css, /\.kw\{color:#0875d1;font-weight:800\}/);
 
+  // Titulares con renglones parejos (Julio 2026-12-20): balance en el CSS
+  // global y en cada hoja propia; «vs.» nunca huérfano en el artículo.
+  for (const sheet of ['public/styles.css', 'public/overrides.css',
+    'public/solicitar/solicitar.css', 'public/trabaja/trabaja.css',
+    'public/proveedores/proveedores.css', 'public/portal/portal.css',
+    'public/crm/crm.css', 'public/seguimiento/seguimiento.css']) {
+    assert.match(await read(sheet), /h1,h2,h3\{text-wrap:balance\}/, `${sheet}: titulares sin balance`);
+  }
+  const articulo = await read('blog/limpieza-profunda-vs-mantenimiento/index.html');
+  assert.match(articulo, /profunda<\/span> <br>vs\.&nbsp;mantenimiento:/);
+  const home = await read('index.html');
+  assert.match(home, /Recibe el&nbsp;servicio/);
+
   // Cada texto largo trae resaltados, sin exagerar.
   const files = [
     'index.html',
