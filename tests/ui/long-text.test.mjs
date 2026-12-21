@@ -1,4 +1,4 @@
-// Textos largos justificados y palabras clave resaltadas (.kw) — descansos visuales.
+// Textos largos alineados a la izquierda (nunca justificados al borde, Julio 2026-12-20) y palabras clave (.kw).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -6,13 +6,12 @@ import { readFile } from 'node:fs/promises';
 const root = new URL('../../', import.meta.url);
 const read = (p) => readFile(new URL(p, root), 'utf8');
 
-test('los textos largos van justificados y las palabras clave en azul y bold', async () => {
+test('los textos largos NO van justificados y las palabras clave en azul y bold', async () => {
   const css = await read('public/overrides.css');
-  // Justificado con guiones en los textos largos.
-  assert.match(css, /\.article p,\.article li\{[^}]*text-align:justify/);
-  assert.match(css, /\.article-lead\{[^}]*text-align:justify/);
-  assert.match(css, /\.blog-list article>p:not\(:first-child\)\{[^}]*text-align:justify/);
-  assert.match(css, /\.hero-lead,\.work-copy>p\{[^}]*text-align:justify/);
+  // Nada de texto justificado al borde de los recuadros (Julio 2026-12-20).
+  assert.ok(!/text-align:\s*justify/.test(css), 'overrides.css no debe justificar texto');
+  const privacidad = await read('privacidad/index.html');
+  assert.ok(!/text-align:\s*justify/.test(privacidad), 'privacidad no debe justificar texto');
   // Palabra clave: azul de marca + bold.
   assert.match(css, /\.kw\{color:#0875d1;font-weight:800\}/);
 
