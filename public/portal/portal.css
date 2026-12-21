@@ -512,3 +512,18 @@ button { cursor: pointer; }
 .login-divider::before, .login-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .google-signin { display: flex; justify-content: center; min-height: 44px; max-width: 100%; color: var(--ink, #071a3d); }
 .google-signin > div { max-width: 100%; }
+
+/* ===== Upgrade general 2026-12-20 ===== */
+body{font-size:16px;line-height:1.6}
+button{color:var(--ink,#071a3d);-webkit-appearance:none;appearance:none}
+.login-card{border:1px solid #d7e5f4;border-radius:20px;padding:24px;box-shadow:0 12px 32px rgba(6,45,112,.10)}
+.login-card h1{font-size:1.75rem;line-height:1.15;letter-spacing:-.02em}
+.h1-accent{color:var(--blue,#0d5fd6)}
+.login-form input{min-height:48px;border:1.5px solid #b9cbe4;border-radius:12px;font-size:16px}
+.portal-button{min-height:48px;border-radius:12px}
+.portal-button.primary{color:#fff}
+.portal-button.secondary{border:1.5px solid #b9cbe4}
+.forgot-link{min-height:44px}
+.welcome-card,.quick-card,.priority-card,.worker-service-card{border-radius:20px}
+.section-title h2{font-size:1.375rem;line-height:1.25}
+.quick-card h2{font-size:1.125rem;line-height:1.3}

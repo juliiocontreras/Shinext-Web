@@ -41,3 +41,21 @@
 .login-divider::before,.login-divider::after{content:"";flex:1;height:1px;background:var(--line)}
 .google-signin{display:flex;justify-content:center;min-height:44px;max-width:100%;color:var(--ink,#071a3d)}
 .google-signin>div{max-width:100%}
+
+/* ===== Upgrade general 2026-12-20 ===== */
+body{font-size:16px;line-height:1.6}
+button{color:var(--ink);-webkit-appearance:none;appearance:none}
+.crm-login-card{border:1px solid #d7e5f4;border-radius:20px;padding:24px;box-shadow:0 12px 32px rgba(6,45,112,.10)}
+.crm-login-card h1{font-size:1.75rem;line-height:1.15;letter-spacing:-.02em}
+.h1-accent{color:var(--blue)}
+.crm-login-card input{min-height:48px;border:1.5px solid #b9cbe4;border-radius:12px;font-size:16px}
+.crm-primary-button{min-height:48px;border-radius:12px;color:#fff}
+.forgot-link{min-height:44px}
+.crm-hero-card,.crm-panel{border-radius:20px}
+.crm-metric-grid article,.crm-list-row{border-radius:16px}
+.crm-nav button,.crm-logout{color:#dfe9fb;border-radius:12px;min-height:44px}
+.crm-form input,.crm-form select{min-height:48px;border:1.5px solid #b9cbe4;border-radius:12px;font-size:16px}
+.crm-form textarea{border:1.5px solid #b9cbe4;border-radius:12px;font-size:16px}
+.crm-row-button{min-height:44px;border-radius:12px;color:#fff}
+.crm-row-button-secondary{color:var(--navy);border:1.5px solid #b9cbe4}
+.crm-danger-button,.crm-inline-action{min-height:44px;border-radius:12px}

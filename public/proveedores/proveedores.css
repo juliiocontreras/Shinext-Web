@@ -48,3 +48,19 @@ button,.btn,.tab,.chip{-webkit-appearance:none;appearance:none}
 .provider-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:linear-gradient(180deg,#1a70b6,#062d70)}
 .provider-mode{border:1px solid #cfe2f4}
 .provider-types span{border-radius:999px;background:#f2f8ff}
+
+/* ===== Upgrade general 2026-12-20 ===== */
+:root{--page-text-inset:20px}
+body{font-size:16px;line-height:1.6}
+
+.providers-shell{padding:32px 0 48px}
+.providers-intro{padding-inline:var(--page-text-inset)}
+.providers-intro h1{font-size:clamp(2.25rem,6vw,3.5rem);line-height:1.04;letter-spacing:-.03em}
+.providers-filters,.providers-card,.provider-card{border:1px solid #d7e5f4;border-radius:20px;padding:20px;box-shadow:0 12px 32px rgba(6,45,112,.10)}
+.providers-filters input,.providers-filters select{min-height:48px;border:1.5px solid #b9cbe4;border-radius:12px;font-size:16px}
+.providers-filters>button{min-height:48px;border-radius:12px;color:#fff}
+.providers-location button{min-height:44px;border:1.5px solid #b9cbe4;border-radius:12px;color:var(--navy)}
+.provider-card h2{font-size:1.125rem;line-height:1.3}
+.provider-actions a{min-height:48px;border-radius:12px}
+.provider-actions a:last-child{border:1.5px solid #b9cbe4}
+.h1-accent{color:var(--blue)}

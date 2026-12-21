@@ -118,3 +118,15 @@
   .service-photo{height:190px}
   .service-card:last-child .service-photo{height:190px}
 }
+
+/* Upgrade general 2026-12-20 (escritorio): aire de sección 64 y
+   controles parejos; el hero aprobado conserva su composición. */
+@media(min-width:768px){
+  .services,.how,.install{padding:64px 0}
+  .hero-actions .button{min-height:48px}
+  .hero-alt{min-height:44px}
+  .steps article{padding:24px}
+  .footer{padding-bottom:20px}
+}
+
+@media(min-width:768px){.quote-band{padding:36px}.work-copy{padding:36px}}

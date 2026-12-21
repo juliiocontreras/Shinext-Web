@@ -60,3 +60,19 @@ test("la barra inferior se oculta al bajar y el contenido libra su altura", () =
   assert.match(styles, /body\{[^}]*padding-bottom:110px/);
   assert.match(styles, /\.footer\{background:#03163d;color:#fff;padding:20px 20px 16px\}/);
 });
+
+// Upgrade general 2026-12-20: una escala, inset de página = inset de
+// tarjeta, una palabra del H1 en color de marca y navegación sin
+// duplicados (WhatsApp solo en barra superior en escritorio; el pie ya
+// no repite Blog/Instalar/Acciones del header y el hero).
+test("upgrade 2026-12-20: escala, inset y navegación sin duplicados", async () => {
+  assert.match(styles, /--page-text-inset:21px/);
+  assert.match(styles, /\.section-heading\{margin-bottom:24px;padding-inline:var\(--page-text-inset\)\}/);
+  assert.match(styles, /\.h1-accent\{color:var\(--blue-2\)\}/);
+  assert.match(styles, /@media\(min-width:768px\)\{\.header-contact\{display:none\}\}/);
+  const home = await readFile(new URL("../../index.html", import.meta.url), "utf8");
+  assert.match(home, /<span class="h1-accent">profesional<\/span>/);
+  assert.doesNotMatch(home, /<b>Acciones<\/b>/);
+  const blog = await readFile(new URL("../../blog/index.html", import.meta.url), "utf8");
+  assert.doesNotMatch(blog, /desktop-nav[^>]*><a href="\/">Inicio<\/a>/);
+});

@@ -1,4 +1,5 @@
-const CACHE = 'shinext-shell-v28';
+const CACHE = 'shinext-shell-v29';
+// v29: upgrade de diseño general (escala, inset, navegación sin duplicados).
 // v27: acceso con Google por GIS (botón oficial + ID token directo al
 // Worker con nonce de un solo uso, sin secreto); logins nuevos.
 // v24: limpieza final de la migración (fase 6): sin SDK ni restos de
