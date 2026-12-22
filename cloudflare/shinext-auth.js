@@ -15,6 +15,10 @@
 //   AUTH_JWT_SECRET   firma de JWT; el MISMO valor va en shinext-admin y
 //                     shinext-provider para verificar.
 //   RESEND_API_KEY    envío de correos de fijar/restablecer contraseña.
+//   BREVO_API_KEY     si existe, el correo sale por Brevo (remitente
+//                     @shinext.site, decisión de Julio 2026-12-22);
+//                     prioridad Brevo > Sender > Resend.
+//   SENDER_API_KEY    respaldo; cuenta suspendida 2026-12-15.
 //   BOOTSTRAP_SECRET  solo para crear la primera cuenta director; el
 //                     endpoint muere en cuanto existe una cuenta.
 // Variables:
@@ -23,6 +27,7 @@
 //   SITE_URL          base para enlaces, por defecto https://shinext.site
 //   RESEND_API_BASE   por defecto https://api.resend.com (pruebas locales
 //                     apuntan a un mock; en producción no se define).
+//   BREVO_API_BASE / SENDER_API_BASE  igual, para pruebas locales.
 // Acceso con Google (sin Firebase, 2026-12-15). Ruta principal: Google
 // Identity Services (GIS) en el navegador entrega el ID token directo a
 // POST /auth/google/idtoken; NO necesita secreto, solo el client ID
@@ -438,7 +443,8 @@ async function createPasswordToken(env, accountId, purpose) {
 }
 
 // ---------------------------------------------------------------------------
-// Correo por Resend. Si falta la llave o Resend falla, se registra en
+// Correo transaccional (Brevo > Sender > Resend según llaves presentes).
+// Si falta la llave o el proveedor falla, se registra en
 // auditoría y la respuesta al usuario sigue siendo genérica.
 // ---------------------------------------------------------------------------
 
@@ -468,10 +474,13 @@ async function sendPasswordEmail(env, account, token, purpose) {
   const html = `<p>${intro}</p><p><a href="${link}">Fijar mi contraseña</a></p><p>${validity}</p><p>Si no reconoces este correo, ignóralo: tu cuenta sigue igual.</p><p>Shinext · Limpieza profesional en Saltillo</p>`;
 
   const from = clean(env.MAIL_FROM, 200) || "Shinext <no-reply@tapmarketing.site>";
-  // Proveedor de correo: Sender si hay SENDER_API_KEY (decisión de Julio
-  // 2026-12-15, remitente @shinext.site); si no, Resend como hasta ahora.
-  const useSender = Boolean(env.SENDER_API_KEY);
-  if (!useSender && !env.RESEND_API_KEY) {
+  // Proveedor de correo, prioridad Brevo > Sender > Resend: Brevo es la
+  // vía elegida por Julio (2026-12-22) para remitente @shinext.site;
+  // Sender quedó suspendido (2026-12-15) y Resend es el respaldo actual.
+  // Sin BREVO_API_KEY nada cambia: sigue saliendo por Resend.
+  const useBrevo = Boolean(env.BREVO_API_KEY);
+  const useSender = !useBrevo && Boolean(env.SENDER_API_KEY);
+  if (!useBrevo && !useSender && !env.RESEND_API_KEY) {
     await audit(env, "auth.email_skipped", null, "account", account.id, {
       reason: "missing_mail_key",
       purpose,
@@ -480,7 +489,25 @@ async function sendPasswordEmail(env, account, token, purpose) {
   }
   try {
     let response;
-    if (useSender) {
+    if (useBrevo) {
+      const match = from.match(/^(.*?)\s*<([^>]+)>$/);
+      const brevoBase = clean(env.BREVO_API_BASE, 200) || "https://api.brevo.com";
+      response = await fetch(`${brevoBase}/v3/smtp/email`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          accept: "application/json",
+          "api-key": env.BREVO_API_KEY,
+        },
+        body: JSON.stringify({
+          sender: match ? { name: match[1], email: match[2] } : { email: from },
+          to: [{ email: account.email }],
+          subject,
+          textContent: text,
+          htmlContent: html,
+        }),
+      });
+    } else if (useSender) {
       const match = from.match(/^(.*?)\s*<([^>]+)>$/);
       const senderBase = clean(env.SENDER_API_BASE, 200) || "https://api.sender.net";
       response = await fetch(`${senderBase}/v2/message/send`, {
