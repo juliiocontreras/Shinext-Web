@@ -453,7 +453,7 @@ h1,h2,h3{color:var(--ink);letter-spacing:-.03em}
 @media(min-width:768px){.service-card h3,.service-card p{padding-inline:9px}.service-card a{margin-inline:9px}}
 .steps{grid-template-columns:repeat(3,minmax(0,1fr))}
 .steps article{min-width:0}
-.steps h3,.steps p{overflow-wrap:break-word}
+.steps h3,.steps p{overflow-wrap:normal}
 .section-heading-row{flex-wrap:nowrap}
 .heading-action{flex:none;font-size:.875rem}
 .footer-col{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px}
@@ -461,13 +461,14 @@ h1,h2,h3{color:var(--ink);letter-spacing:-.03em}
 /* Titulares con renglones parejos (Julio 2026-12-20): que ninguna palabra corta quede huérfana. */
 h1,h2,h3{text-wrap:balance}
 
-/* Proceso en móvil (Julio 2026-12-26): tres columnas cortaban las
-   palabras («Asignam/os», «servici/o»). Una tarjeta por fila, número a
-   la izquierda y texto con ancho completo. */
+/* Proceso en móvil (Julio 2026-12-26): la distribución de 3 columnas
+   se queda; solo baja la tipografía de las tarjetas para que ninguna
+   palabra se corte («Asignamos», «Coordinamos», «seguimiento» caben
+   completas a 360 px). Sin partir palabras. */
 @media (max-width:767px){
-  .steps{grid-template-columns:1fr;gap:12px}
-  .steps article{display:grid;grid-template-columns:auto 1fr;column-gap:16px;align-items:start;padding:18px}
-  .steps article>span{grid-row:1/3;font-size:2.2rem;line-height:1.1}
-  .steps h3{margin:2px 0 4px;font-size:1.05rem}
-  .steps p{font-size:.92rem}
+  .steps{gap:8px}
+  .steps article{padding:14px 9px}
+  .steps article>span{font-size:1.7rem}
+  .steps h3{margin:8px 0 4px;font-size:.8rem;line-height:1.3;overflow-wrap:normal;hyphens:none}
+  .steps p{font-size:.7rem;line-height:1.5;overflow-wrap:normal;hyphens:none}
 }

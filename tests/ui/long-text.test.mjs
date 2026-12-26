@@ -26,7 +26,7 @@ test('los textos largos NO van justificados y las palabras clave en azul y bold'
   const articulo = await read('blog/limpieza-profunda-vs-mantenimiento/index.html');
   assert.match(articulo, /profunda<\/span> <br>vs\.&nbsp;mantenimiento:/);
   const home = await read('index.html');
-  assert.match(home, /Recibe el&nbsp;servicio/);
+  assert.match(home, /Recibe el servicio/); // sin nbsp: forzaba corte en la tarjeta angosta (2026-12-26)
 
   // Cada texto largo trae resaltados, sin exagerar.
   const files = [
@@ -44,4 +44,18 @@ test('los textos largos NO van justificados y las palabras clave en azul y bold'
     assert.ok(!/<h[12][^>]*>[^<]*class="kw"/.test(html), `${f}: .kw dentro de un título`);
     assert.ok(!/class="button[^"]*"[^>]*>[^<]*class="kw"/.test(html), `${f}: .kw dentro de un botón`);
   }
+});
+
+test('Proceso: 3 columnas en móvil con texto pequeño, sin partir palabras (Julio 2026-12-26)', async () => {
+  const css = await read('public/styles.css');
+  // La distribución aprobada es 3 columnas también en móvil.
+  assert.match(css, /\.steps\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)\}/);
+  assert.ok(!/@media \(max-width:767px\)\{\s*\.steps\{grid-template-columns:1fr/.test(css),
+    'Proceso no debe pasar a una tarjeta por fila en móvil');
+  // Tipografía móvil reducida para que las palabras quepan completas.
+  assert.match(css, /\.steps h3\{margin:8px 0 4px;font-size:\.8rem[^}]*overflow-wrap:normal/);
+  assert.match(css, /\.steps p\{font-size:\.7rem[^}]*overflow-wrap:normal/);
+  // Nada que parta palabras en las tarjetas de pasos.
+  assert.ok(!/\.steps[^}]*overflow-wrap:break-word/.test(css));
+  assert.ok(!/\.steps[^}]*word-break:break-all/.test(css));
 });
