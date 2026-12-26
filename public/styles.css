@@ -417,3 +417,19 @@ h1,h2,h3{text-wrap:balance}
   .steps h3{margin:8px 0 4px;font-size:.8rem;line-height:1.3;overflow-wrap:normal;hyphens:none}
   .steps p{font-size:.7rem;line-height:1.5;overflow-wrap:normal;hyphens:none}
 }
+
+/* Instalación compacta (Julio 2026-12-26): dos filas pequeñas, no
+   tarjetas enormes. Mismo contenido, menos aire. */
+.install{padding:40px 0}
+.install-grid{gap:10px}
+.install-card{padding:14px 16px}
+.install-card-head{gap:10px}
+.install-card-head>span{flex-basis:34px;width:34px;height:34px}
+.install-card-head svg{width:17px;height:17px}
+.install-card h3{font-size:1rem}
+.install-card ol{margin:10px 0 0;gap:7px}
+.install-card li{gap:9px;align-items:center}
+.install-card li b{flex-basis:22px;height:22px;font-size:.72rem}
+.install-card li span{padding-top:0;font-size:.84rem;line-height:1.35}
+.install-button{margin-top:12px;min-height:44px}
+@media(min-width:768px){.install{padding:48px 0}.install-card{padding:16px 18px}}
