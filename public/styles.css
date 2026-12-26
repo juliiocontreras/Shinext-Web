@@ -460,3 +460,14 @@ h1,h2,h3{color:var(--ink);letter-spacing:-.03em}
 
 /* Titulares con renglones parejos (Julio 2026-12-20): que ninguna palabra corta quede huérfana. */
 h1,h2,h3{text-wrap:balance}
+
+/* Proceso en móvil (Julio 2026-12-26): tres columnas cortaban las
+   palabras («Asignam/os», «servici/o»). Una tarjeta por fila, número a
+   la izquierda y texto con ancho completo. */
+@media (max-width:767px){
+  .steps{grid-template-columns:1fr;gap:12px}
+  .steps article{display:grid;grid-template-columns:auto 1fr;column-gap:16px;align-items:start;padding:18px}
+  .steps article>span{grid-row:1/3;font-size:2.2rem;line-height:1.1}
+  .steps h3{margin:2px 0 4px;font-size:1.05rem}
+  .steps p{font-size:.92rem}
+}
