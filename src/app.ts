@@ -176,7 +176,7 @@ if (siteHeader) {
 
 const revealTargets = document.querySelectorAll<HTMLElement>(
   ".section-heading,.service-card,.steps article,.quote-band,.work-band," +
-    ".trust-strip article,.install-card,.blog-teaser article," +
+    ".install-card,.blog-teaser article," +
     ".blog-list article,.campaign-banner",
 );
 const prefersReducedMotion = window.matchMedia(
